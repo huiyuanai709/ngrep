@@ -736,6 +736,9 @@ internal static class NgrepCli
                     Events = events,
                 });
                 parts.Add(part);
+                // This root's rows are buffered with the previous files. Flush before the next
+                // root writes, or a later immediate line can pass the buffered one.
+                stream?.FlushBuffered();
                 if (report == ReportMode.Quiet && !wantStats && part.MatchCount > 0)
                 {
                     break;

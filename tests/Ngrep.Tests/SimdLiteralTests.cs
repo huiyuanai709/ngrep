@@ -87,6 +87,36 @@ public class SimdLiteralTests
     }
 
     [Fact]
+    public void Two_literals_agree_at_block_edges_and_on_case()
+    {
+        var needles = new[] { "TODO"u8.ToArray(), "FIXME"u8.ToArray() };
+        foreach (var at in new[] { 0, 1, 14, 15, 16, 30, 31, 32, 62, 63, 64, 65, 127, 128, 200, 4090 })
+        {
+            foreach (var word in new[] { "TODO", "FIXME" })
+            {
+                var hay = Encoding.ASCII.GetBytes(new string('a', at) + word + new string('b', 16));
+                Agree(hay, needles, ignoreCase: false);
+                var lower = new byte[hay.Length];
+                for (var i = 0; i < hay.Length; i++)
+                {
+                    var value = hay[i];
+                    lower[i] = value is >= (byte)'A' and <= (byte)'Z' ? (byte)(value + 32) : value;
+                }
+
+                Agree(lower, needles, ignoreCase: true);
+            }
+        }
+
+        Agree("FIXME"u8.ToArray(), ["FIX"u8.ToArray(), "FIXME"u8.ToArray()], ignoreCase: false);
+        Agree("FIXME"u8.ToArray(), ["FIXME"u8.ToArray(), "FIX"u8.ToArray()], ignoreCase: false);
+        Agree("totodo"u8.ToArray(), ["TO"u8.ToArray(), "TODO"u8.ToArray()], ignoreCase: false);
+        Agree(Encoding.ASCII.GetBytes(new string('x', 70) + "todo"), ["TODO"u8.ToArray(), "FIXME"u8.ToArray()], ignoreCase: true);
+        Agree("TODO"u8.ToArray(), ["TODO"u8.ToArray(), "FIXME"u8.ToArray()], ignoreCase: false);
+        Agree("tod"u8.ToArray(), ["TODO"u8.ToArray(), "FIXME"u8.ToArray()], ignoreCase: false);
+        Agree(Encoding.ASCII.GetBytes(new string('Q', 3)), ["TODO"u8.ToArray(), "FIXME"u8.ToArray()], ignoreCase: false);
+    }
+
+    [Fact]
     public void Nine_patterns_exercise_a_second_teddy_group()
     {
         var needles = new byte[9][];
