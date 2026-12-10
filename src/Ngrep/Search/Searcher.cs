@@ -953,6 +953,21 @@ internal static class Searcher
             return true;
         }
 
+        // ASCII regex spans come from the byte meta-engine. Non-ASCII, -x, context, and
+        // invert stay on the string engine so Unicode \w / -w / case folding do not change.
+        if (plan.Metas != null && MatchPlan.TryCollectMeta(read.Span, file.RelativePath, plan, matches, raw, out var metaMatched))
+        {
+            tally.File(metaMatched);
+            if (!metaMatched)
+            {
+                filesWithoutMatch?.Add(file.RelativePath);
+            }
+
+            examined = true;
+            matched = metaMatched;
+            return true;
+        }
+
         // The byte automaton already scans. A literal prefilter would read the file again.
         if (plan.BytePrograms == null && !plan.Invert && plan.Literals != null && plan.Literals.Misses(read.Span, plan.PrefilterIgnoreCase))
         {

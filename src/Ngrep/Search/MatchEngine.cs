@@ -108,6 +108,12 @@ internal sealed class MatchPlan
     public ByteProgram[]? BytePrograms { get; init; }
 
     /// <summary>
+    /// Byte meta-engine (literal, prefilter, lazy DFA, Pike fallback) for the same patterns.
+    /// Null when a pattern was not compiled to bytes. Non-ASCII haystacks stay on the string engine.
+    /// </summary>
+    public MetaRegex[]? Metas { get; init; }
+
+    /// <summary>
     /// True when a byte program exists but should be preceded by the required-literal
     /// line prefilter. Set when any program is a Pike VM, which walks every byte with a
     /// thread list and loses badly to a SIMD literal scan that narrows the candidate lines.
@@ -206,6 +212,16 @@ internal sealed class MatchPlan
             }
         }
 
+        MetaRegex[]? metas = null;
+        if (bytePrograms != null)
+        {
+            metas = new MetaRegex[bytePrograms.Length];
+            for (var i = 0; i < bytePrograms.Length; i++)
+            {
+                metas[i] = MetaRegex.Wrap(bytePrograms[i], patterns[i], folds[i]);
+            }
+        }
+
         var literalsQuery = LiteralQuery.FromPatterns(patterns, regex);
 
         if (query.BeforeContext < 0 || query.AfterContext < 0)
@@ -259,6 +275,7 @@ internal sealed class MatchPlan
             NeedMatchText = query.NeedMatchText,
             NonBacktracking = nonBacktracking,
             BytePrograms = bytePrograms,
+            Metas = metas,
             BytePrefilterFirst = bytePrefilterFirst,
             UseLinePrefilter = useLinePrefilter,
         };
@@ -320,6 +337,112 @@ internal sealed class MatchPlan
 
         return false;
     }
+
+    /// <summary>
+    /// Reports regex spans from the byte meta-engine. False when the haystack is not ASCII,
+    /// the pattern was not compiled to bytes, or the match needs the string engine
+    /// (context, <c>-x</c>, <c>-v</c>). <c>-w</c> on ASCII uses the ASCII word boundary,
+    /// which agrees with <see cref="WordBoundary"/> when every character is ASCII.
+    /// </summary>
+    public static bool TryCollectMeta(
+        ReadOnlySpan<byte> bytes,
+        string relativePath,
+        MatchPlan plan,
+        List<SearchMatch> matches,
+        RawSink? raw,
+        out bool matched)
+    {
+        matched = false;
+        if (plan.Metas == null || plan.Invert || plan.LineRegexp || plan.WantsContext)
+        {
+            return false;
+        }
+
+        bytes = bytes[TextFiles.Utf8BomLength(bytes)..];
+        if (!Ascii.IsValid(bytes))
+        {
+            return false;
+        }
+
+        var countOnly = plan.Report == ReportMode.FilesWithoutMatch && !plan.CollectAll;
+        var hits = countOnly ? null : new List<Hit>();
+        foreach (var meta in plan.Metas)
+        {
+            var found = new List<ByteMatch>();
+            meta.Collect(bytes, plan.CrossesLines, plan.StopAtFirst || countOnly, found);
+            foreach (var candidate in found)
+            {
+                if (plan.Word && !AsciiWord(bytes, candidate.Index, candidate.Length))
+                {
+                    continue;
+                }
+
+                if (countOnly)
+                {
+                    matched = true;
+                    return true;
+                }
+
+                var value = plan.NeedMatchText
+                    ? Encoding.ASCII.GetString(bytes.Slice(candidate.Index, candidate.Length))
+                    : "";
+                hits!.Add(new Hit(candidate.Index, candidate.Length, value));
+                if (plan.StopAtFirst)
+                {
+                    break;
+                }
+            }
+
+            if (plan.StopAtFirst && hits is { Count: > 0 })
+            {
+                break;
+            }
+        }
+
+        if (countOnly)
+        {
+            return true;
+        }
+
+        if (hits!.Count == 0)
+        {
+            matched = false;
+            return true;
+        }
+
+        var before = matches.Count;
+        if (!EmitByteHits(bytes, relativePath, hits, matches, plan.MaxCount, raw))
+        {
+            matches.RemoveRange(before, matches.Count - before);
+            return false;
+        }
+
+        matched = true;
+        return true;
+    }
+
+    private static bool AsciiWord(ReadOnlySpan<byte> text, int index, int length)
+    {
+        if ((uint)index > (uint)text.Length || length < 0 || index + length > text.Length)
+        {
+            return false;
+        }
+
+        return AsciiBoundary(text, index) && AsciiBoundary(text, index + length);
+    }
+
+    private static bool AsciiBoundary(ReadOnlySpan<byte> text, int index)
+    {
+        var left = index > 0 && AsciiWordChar(text[index - 1]);
+        var right = index < text.Length && AsciiWordChar(text[index]);
+        return left != right;
+    }
+
+    private static bool AsciiWordChar(byte value) =>
+        value == (byte)'_'
+        || value is >= (byte)'0' and <= (byte)'9'
+        || value is >= (byte)'A' and <= (byte)'Z'
+        || value is >= (byte)'a' and <= (byte)'z';
 
     /// <summary>
     /// Runs a linear byte automaton on an ASCII file. False when the pattern was not compiled,
