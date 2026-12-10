@@ -761,9 +761,15 @@ internal static class Searcher
             var input = query.StandardInput ?? StandardInput.Open();
             using var read = await TextFiles.ReadStreamAsync(input, stop, query.CancellationToken, plan.SearchBinary);
             ByteConfirm.Adopt(stop);
-            if (MatchLoaded(read, file, plan, matches, stats: null, filesWithoutMatch, tally, errorIfUnreadable: true, raw: null, out var text, out var examined, out var matched))
+            if (MatchLoaded(read, file, plan, matches, stats: null, filesWithoutMatch, tally, errorIfUnreadable: true, raw: null, out var text, out var examined, out var matched, out var countedLines))
             {
-                return new ConfirmResult(examined, matched);
+                var done = new ConfirmResult(examined, matched);
+                if (countedLines >= 0)
+                {
+                    done = done with { Lines = countedLines };
+                }
+
+                return done;
             }
 
             matched = CollectDecoded(text, file, plan, matches, filesWithoutMatch, tally, out var decodedLines);
@@ -797,14 +803,21 @@ internal static class Searcher
         {
             using var read = TextFiles.Read(file.FullPath, stop, plan.SearchBinary, cancellation);
             ByteConfirm.Adopt(stop);
-            var raw = plan.RawTextLines ? new RawSink() : null;
-            if (MatchLoaded(read, file, plan, matches, stats, filesWithoutMatch, tally, errorIfUnreadable, raw, out var text, out var examined, out var matched))
+            var raw = plan.RawTextLines ? RawSink.Rent() : null;
+            if (MatchLoaded(read, file, plan, matches, stats, filesWithoutMatch, tally, errorIfUnreadable, raw, out var text, out var examined, out var matched, out var countedLines))
             {
                 var done = Done(plan, matches, examined, matched);
-                if (raw?.Rows is { Count: > 0 } rows)
+                if (raw?.Rows is { Count: > 0 })
                 {
                     raw.Complete();
-                    done = done with { RawBody = raw.Body, RawRows = rows, Lines = rows.Count };
+                    var body = raw.Body;
+                    var rows = raw.CopyRows();
+                    raw.Clear();
+                    done = done with { RawBody = body, RawRows = rows, Lines = rows.Count };
+                }
+                else if (countedLines >= 0)
+                {
+                    done = done with { Lines = countedLines };
                 }
 
                 return new ValueTask<ConfirmResult>(done);
@@ -900,11 +913,13 @@ internal static class Searcher
         RawSink? raw,
         out string text,
         out bool examined,
-        out bool matched)
+        out bool matched,
+        out int countedLines)
     {
         text = "";
         examined = false;
         matched = false;
+        countedLines = -1;
         switch (read.Kind)
         {
             case ReadKind.TooLarge:
@@ -940,6 +955,20 @@ internal static class Searcher
 
         raw?.Clear();
 
+        if (plan.CountLinesOnly && ByteConfirm.TryCountLines(read.Span, plan, out var literalLines))
+        {
+            tally.File(literalLines > 0);
+            if (literalLines == 0)
+            {
+                filesWithoutMatch?.Add(file.RelativePath);
+            }
+
+            examined = true;
+            matched = literalLines > 0;
+            countedLines = literalLines;
+            return true;
+        }
+
         if (ByteConfirm.TryHandle(read.Span, file.RelativePath, plan, matches, out var byteMatched))
         {
             tally.File(byteMatched);
@@ -955,7 +984,7 @@ internal static class Searcher
 
         // ASCII regex spans come from the byte meta-engine. Non-ASCII, -x, context, and
         // invert stay on the string engine so Unicode \w / -w / case folding do not change.
-        if (plan.Metas != null && MatchPlan.TryCollectMeta(read.Span, file.RelativePath, plan, matches, raw, out var metaMatched))
+        if (plan.Metas != null && MatchPlan.TryCollectMeta(read.Span, file.RelativePath, plan, matches, raw, out var metaMatched, out var metaLines))
         {
             tally.File(metaMatched);
             if (!metaMatched)
@@ -965,6 +994,7 @@ internal static class Searcher
 
             examined = true;
             matched = metaMatched;
+            countedLines = metaLines;
             return true;
         }
 

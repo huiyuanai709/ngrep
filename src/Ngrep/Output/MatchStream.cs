@@ -452,6 +452,17 @@ internal static partial class MachineOutput
             var includePath = _presentation.WithFilename && !_useHeading;
             var shownPath = includePath ? path : null;
             var bytes = body.AsSpan();
+            // The path is the same on every row of this file. Encode it once.
+            byte[]? pathBytes = null;
+            if (shownPath != null)
+            {
+                pathBytes = new byte[shownPath.Length];
+                for (var i = 0; i < shownPath.Length; i++)
+                {
+                    pathBytes[i] = (byte)shownPath[i];
+                }
+            }
+
             foreach (var row in rows)
             {
                 TextLayout.WriteRawRecord(
@@ -460,7 +471,8 @@ internal static partial class MachineOutput
                     shownPath,
                     _presentation.LineNumbers ? row.Line : null,
                     _presentation.Column ? row.Column : null,
-                    _presentation.NullPaths);
+                    _presentation.NullPaths,
+                    pathBytes ?? ReadOnlySpan<byte>.Empty);
                 if (_flushEachLine || _raw.WrittenCount >= RawFlush)
                 {
                     FlushRaw();

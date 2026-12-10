@@ -183,12 +183,13 @@ internal sealed class MetaRegex
 
     private static int LineStart(ReadOnlySpan<byte> text, int index)
     {
-        while (index > 0 && text[index - 1] != (byte)'\n')
+        if (index <= 0)
         {
-            index--;
+            return 0;
         }
 
-        return index;
+        var newline = text[..index].LastIndexOf((byte)'\n');
+        return newline < 0 ? 0 : newline + 1;
     }
 
     private static int LineEnd(ReadOnlySpan<byte> text, int index)

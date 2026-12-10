@@ -135,7 +135,7 @@ public class MetaRegexTests
         Assert.NotNull(plan.Metas);
         var bytes = "fooException\nnone\nBarException\n"u8.ToArray();
         var matches = new List<SearchMatch>();
-        Assert.True(MatchPlan.TryCollectMeta(bytes, "a.txt", plan, matches, raw: null, out var matched));
+        Assert.True(MatchPlan.TryCollectMeta(bytes, "a.txt", plan, matches, raw: null, out var matched, out _));
         Assert.True(matched);
         Assert.Equal(["fooException", "BarException"], matches.Select(match => match.Text).ToArray());
         Assert.Equal([1, 3], matches.Select(match => match.Line).ToArray());
@@ -235,7 +235,7 @@ public class MetaRegexTests
             NeedLineText = true,
         });
         var matches = new List<SearchMatch>();
-        Assert.True(MatchPlan.TryCollectMeta(bytes, "a.txt", plan, matches, raw: null, out var matched));
+        Assert.True(MatchPlan.TryCollectMeta(bytes, "a.txt", plan, matches, raw: null, out var matched, out _));
         Assert.True(matched);
         var expected = new List<SearchMatch>();
         MatchPlan.Collect(text, "a.txt", plan, expected);

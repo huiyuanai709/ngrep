@@ -201,26 +201,8 @@ internal sealed class LiteralQuery
         }
 
         length = _suffixLength;
-        var scanner = ignoreCase ? _suffixInsensitive! : _suffixSensitive;
-        AddOffsets(bytes, scanner, length, offsets);
-        if (offsets.Count > 1)
-        {
-            offsets.Sort();
-            var write = 1;
-            for (var read = 1; read < offsets.Count; read++)
-            {
-                if (offsets[read] != offsets[write - 1])
-                {
-                    offsets[write++] = offsets[read];
-                }
-            }
-
-            if (write < offsets.Count)
-            {
-                offsets.RemoveRange(write, offsets.Count - write);
-            }
-        }
-
+        // One scanner reports matches in ascending order, and AddOffsets does not repeat an index.
+        AddOffsets(bytes, ignoreCase ? _suffixInsensitive! : _suffixSensitive, length, offsets);
         return true;
     }
 
@@ -395,11 +377,8 @@ internal sealed class LiteralQuery
             }
 
             var index = from + rel;
-            var line = index;
-            while (line > 0 && bytes[line - 1] != (byte)'\n')
-            {
-                line--;
-            }
+            var newline = index == 0 ? -1 : bytes[..index].LastIndexOf((byte)'\n');
+            var line = newline < 0 ? 0 : newline + 1;
 
             if (line != last)
             {
@@ -407,13 +386,13 @@ internal sealed class LiteralQuery
                 last = line;
             }
 
-            var newline = bytes[index..].IndexOf((byte)'\n');
-            if (newline < 0)
+            var nextBreak = bytes[index..].IndexOf((byte)'\n');
+            if (nextBreak < 0)
             {
                 return;
             }
 
-            from = index + newline + 1;
+            from = index + nextBreak + 1;
         }
     }
 

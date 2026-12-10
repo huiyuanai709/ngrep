@@ -176,7 +176,8 @@ internal static class TextLayout
         string? path,
         int? line,
         int? column,
-        bool nullPath)
+        bool nullPath,
+        ReadOnlySpan<byte> pathBytes = default)
     {
         var pending = false;
         var afterPath = false;
@@ -195,7 +196,17 @@ internal static class TextLayout
 
         if (path != null)
         {
-            Append(sink, path);
+            if (pathBytes.Length == path.Length)
+            {
+                var pathSpan = sink.GetSpan(pathBytes.Length);
+                pathBytes.CopyTo(pathSpan);
+                sink.Advance(pathBytes.Length);
+            }
+            else
+            {
+                Append(sink, path);
+            }
+
             pending = true;
             afterPath = true;
         }
@@ -203,14 +214,14 @@ internal static class TextLayout
         if (line != null)
         {
             Break();
-            Append(sink, line.Value.ToString(CultureInfo.InvariantCulture));
+            AppendDigits(sink, line.Value);
             pending = true;
         }
 
         if (column != null)
         {
             Break();
-            Append(sink, column.Value.ToString(CultureInfo.InvariantCulture));
+            AppendDigits(sink, column.Value);
             pending = true;
         }
 
@@ -219,6 +230,36 @@ internal static class TextLayout
         body.CopyTo(span);
         sink.Advance(body.Length);
         Append(sink, Environment.NewLine);
+    }
+
+    private static void AppendDigits(System.Buffers.IBufferWriter<byte> sink, int value)
+    {
+        Span<byte> digits = stackalloc byte[11];
+        var count = 0;
+        var remaining = value;
+        if (remaining < 0)
+        {
+            digits[count++] = (byte)'-';
+            remaining = -remaining;
+        }
+
+        Span<byte> reversed = stackalloc byte[10];
+        var width = 0;
+        do
+        {
+            reversed[width++] = (byte)('0' + (remaining % 10));
+            remaining /= 10;
+        }
+        while (remaining > 0);
+
+        for (var i = width - 1; i >= 0; i--)
+        {
+            digits[count++] = reversed[i];
+        }
+
+        var span = sink.GetSpan(count);
+        digits[..count].CopyTo(span);
+        sink.Advance(count);
     }
 
     private static void Append(System.Buffers.IBufferWriter<byte> sink, string text)

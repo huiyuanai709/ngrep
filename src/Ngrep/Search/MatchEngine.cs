@@ -350,9 +350,11 @@ internal sealed class MatchPlan
         MatchPlan plan,
         List<SearchMatch> matches,
         RawSink? raw,
-        out bool matched)
+        out bool matched,
+        out int countedLines)
     {
         matched = false;
+        countedLines = -1;
         if (plan.Metas == null || plan.Invert || plan.LineRegexp || plan.WantsContext)
         {
             return false;
@@ -364,12 +366,31 @@ internal sealed class MatchPlan
             return false;
         }
 
-        var countOnly = plan.Report == ReportMode.FilesWithoutMatch && !plan.CollectAll;
-        var hits = countOnly ? null : MetaHits();
+        // The file is ASCII, so a later per-line check would only repeat that scan.
+        // One pattern, one row per line: walk the matches forward and copy each line once.
+        if (raw != null && plan.OneRowPerLine && !plan.Word && plan.Metas.Length == 1)
+        {
+            var found = MetaFound();
+            plan.Metas[0].Collect(bytes, plan.CrossesLines, stopAtFirst: false, found);
+            WriteRawLines(bytes, found, raw, plan.MaxCount);
+            matched = raw.Rows.Count > 0;
+            return true;
+        }
+
+        var fileWide = plan.Report == ReportMode.FilesWithoutMatch && !plan.CollectAll;
+        if (plan.CountLinesOnly)
+        {
+            var limit = plan.MaxCount ?? int.MaxValue;
+            countedLines = limit <= 0 ? 0 : CountMetaLines(bytes, plan, limit);
+            matched = countedLines > 0;
+            return true;
+        }
+
+        var hits = fileWide ? null : MetaHits();
         foreach (var meta in plan.Metas)
         {
             var found = MetaFound();
-            meta.Collect(bytes, plan.CrossesLines, plan.StopAtFirst || countOnly, found);
+            meta.Collect(bytes, plan.CrossesLines, plan.StopAtFirst || fileWide, found);
             foreach (var candidate in found)
             {
                 if (plan.Word && !AsciiWord(bytes, candidate.Index, candidate.Length))
@@ -377,7 +398,7 @@ internal sealed class MatchPlan
                     continue;
                 }
 
-                if (countOnly)
+                if (fileWide)
                 {
                     matched = true;
                     return true;
@@ -399,7 +420,7 @@ internal sealed class MatchPlan
             }
         }
 
-        if (countOnly)
+        if (fileWide)
         {
             return true;
         }
@@ -411,7 +432,7 @@ internal sealed class MatchPlan
         }
 
         var before = matches.Count;
-        if (!EmitByteHits(bytes, relativePath, hits, matches, plan.MaxCount, raw, plan.NeedLineText))
+        if (!EmitByteHits(bytes, relativePath, hits, matches, plan.MaxCount, raw, plan.NeedLineText, knownAscii: true))
         {
             matches.RemoveRange(before, matches.Count - before);
             return false;
@@ -421,11 +442,170 @@ internal sealed class MatchPlan
         return true;
     }
 
+    /// <summary>
+    /// One raw text row per matching line. Hits are in file order. The file is already known ASCII,
+    /// so the column is the byte offset and the line does not need another validity scan.
+    /// </summary>
+    private static void WriteRawLines(ReadOnlySpan<byte> bytes, List<ByteMatch> hits, RawSink raw, int? maxLines)
+    {
+        var limit = maxLines ?? int.MaxValue;
+        if (limit <= 0 || hits.Count == 0)
+        {
+            return;
+        }
+
+        var line = 1;
+        var lineStart = 0;
+        var lastIndex = -1;
+        var lastLength = -1;
+        foreach (var hit in hits)
+        {
+            if (hit.Index == lastIndex && hit.Length == lastLength)
+            {
+                continue;
+            }
+
+            lastIndex = hit.Index;
+            lastLength = hit.Length;
+            if (hit.Index < lineStart)
+            {
+                continue;
+            }
+
+            while (true)
+            {
+                var gap = bytes[lineStart..hit.Index].IndexOf((byte)'\n');
+                if (gap < 0)
+                {
+                    break;
+                }
+
+                lineStart += gap + 1;
+                line++;
+            }
+
+            if (raw.Rows.Count >= limit)
+            {
+                return;
+            }
+
+            var rel = bytes[lineStart..].IndexOf((byte)'\n');
+            var end = rel < 0 ? bytes.Length : lineStart + rel;
+            var textEnd = end;
+            if (textEnd > lineStart && bytes[textEnd - 1] == (byte)'\r')
+            {
+                textEnd--;
+            }
+
+            raw.Add(bytes[lineStart..textEnd], line, hit.Index - lineStart + 1);
+            if (rel < 0)
+            {
+                return;
+            }
+
+            lineStart = end + 1;
+            line++;
+        }
+    }
+
+    private static int CountMetaLines(ReadOnlySpan<byte> bytes, MatchPlan plan, int limit)
+    {
+        if (plan.Metas!.Length == 1)
+        {
+            var found = MetaFound();
+            plan.Metas[0].Collect(bytes, plan.CrossesLines, stopAtFirst: false, found);
+            return CountOrderedLines(bytes, found, plan.Word, limit);
+        }
+
+        var starts = MetaLineStarts();
+        foreach (var meta in plan.Metas)
+        {
+            var found = MetaFound();
+            meta.Collect(bytes, plan.CrossesLines, stopAtFirst: false, found);
+            foreach (var candidate in found)
+            {
+                if (plan.Word && !AsciiWord(bytes, candidate.Index, candidate.Length))
+                {
+                    continue;
+                }
+
+                starts.Add(LineStartOf(bytes, candidate.Index));
+            }
+        }
+
+        if (starts.Count == 0)
+        {
+            return 0;
+        }
+
+        starts.Sort();
+        var lines = 0;
+        var last = -1;
+        foreach (var start in starts)
+        {
+            if (start == last)
+            {
+                continue;
+            }
+
+            last = start;
+            lines++;
+            if (lines >= limit)
+            {
+                break;
+            }
+        }
+
+        return lines;
+    }
+
+    private static int CountOrderedLines(ReadOnlySpan<byte> bytes, List<ByteMatch> hits, bool word, int limit)
+    {
+        var lines = 0;
+        var last = -1;
+        foreach (var hit in hits)
+        {
+            if (word && !AsciiWord(bytes, hit.Index, hit.Length))
+            {
+                continue;
+            }
+
+            var start = LineStartOf(bytes, hit.Index);
+            if (start == last)
+            {
+                continue;
+            }
+
+            last = start;
+            lines++;
+            if (lines >= limit)
+            {
+                break;
+            }
+        }
+
+        return lines;
+    }
+
+    private static int LineStartOf(ReadOnlySpan<byte> bytes, int index)
+    {
+        if (index <= 0)
+        {
+            return 0;
+        }
+
+        var newline = bytes[..index].LastIndexOf((byte)'\n');
+        return newline < 0 ? 0 : newline + 1;
+    }
+
     [ThreadStatic]
     private static List<Hit>? _metaHits;
 
     [ThreadStatic]
     private static List<ByteMatch>? _metaFound;
+
+    [ThreadStatic]
+    private static List<int>? _metaLineStarts;
 
     private static List<Hit> MetaHits()
     {
@@ -448,6 +628,20 @@ internal sealed class MatchPlan
         {
             list = new List<ByteMatch>(64);
             _metaFound = list;
+            return list;
+        }
+
+        list.Clear();
+        return list;
+    }
+
+    private static List<int> MetaLineStarts()
+    {
+        var list = _metaLineStarts;
+        if (list == null)
+        {
+            list = new List<int>(64);
+            _metaLineStarts = list;
             return list;
         }
 
@@ -980,7 +1174,7 @@ internal sealed class MatchPlan
         }
     }
 
-    private static bool EmitByteHits(ReadOnlySpan<byte> bytes, string relativePath, List<Hit> hits, List<SearchMatch> matches, int? maxLines, RawSink? raw, bool captureLine)
+    private static bool EmitByteHits(ReadOnlySpan<byte> bytes, string relativePath, List<Hit> hits, List<SearchMatch> matches, int? maxLines, RawSink? raw, bool captureLine, bool knownAscii = false)
     {
         hits.Sort(static (left, right) =>
         {
@@ -1016,7 +1210,7 @@ internal sealed class MatchPlan
             var lineSpan = bytes[lineStart..Math.Max(lineStart, textEnd)];
             if (lineStart != sharedStart)
             {
-                var lineAscii = Ascii.IsValid(lineSpan);
+                var lineAscii = knownAscii || Ascii.IsValid(lineSpan);
                 if (!lineAscii && !System.Text.Unicode.Utf8.IsValid(lineSpan))
                 {
                     return false;
