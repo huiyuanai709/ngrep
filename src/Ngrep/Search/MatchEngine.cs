@@ -365,10 +365,10 @@ internal sealed class MatchPlan
         }
 
         var countOnly = plan.Report == ReportMode.FilesWithoutMatch && !plan.CollectAll;
-        var hits = countOnly ? null : new List<Hit>();
+        var hits = countOnly ? null : MetaHits();
         foreach (var meta in plan.Metas)
         {
-            var found = new List<ByteMatch>();
+            var found = MetaFound();
             meta.Collect(bytes, plan.CrossesLines, plan.StopAtFirst || countOnly, found);
             foreach (var candidate in found)
             {
@@ -411,7 +411,7 @@ internal sealed class MatchPlan
         }
 
         var before = matches.Count;
-        if (!EmitByteHits(bytes, relativePath, hits, matches, plan.MaxCount, raw))
+        if (!EmitByteHits(bytes, relativePath, hits, matches, plan.MaxCount, raw, plan.NeedLineText))
         {
             matches.RemoveRange(before, matches.Count - before);
             return false;
@@ -419,6 +419,40 @@ internal sealed class MatchPlan
 
         matched = true;
         return true;
+    }
+
+    [ThreadStatic]
+    private static List<Hit>? _metaHits;
+
+    [ThreadStatic]
+    private static List<ByteMatch>? _metaFound;
+
+    private static List<Hit> MetaHits()
+    {
+        var list = _metaHits;
+        if (list == null)
+        {
+            list = new List<Hit>(64);
+            _metaHits = list;
+            return list;
+        }
+
+        list.Clear();
+        return list;
+    }
+
+    private static List<ByteMatch> MetaFound()
+    {
+        var list = _metaFound;
+        if (list == null)
+        {
+            list = new List<ByteMatch>(64);
+            _metaFound = list;
+            return list;
+        }
+
+        list.Clear();
+        return list;
     }
 
     private static bool AsciiWord(ReadOnlySpan<byte> text, int index, int length)
@@ -566,7 +600,7 @@ internal sealed class MatchPlan
         // characters instead of bytes, and only on the lines that hold non-ASCII text;
         // each hit line is checked on its own instead of the whole file.
         var before = matches.Count;
-        if (!EmitByteHits(bytes, relativePath, hits!, matches, plan.MaxCount, raw))
+        if (!EmitByteHits(bytes, relativePath, hits!, matches, plan.MaxCount, raw, plan.NeedLineText))
         {
             matches.RemoveRange(before, matches.Count - before);
             return false;
@@ -946,7 +980,7 @@ internal sealed class MatchPlan
         }
     }
 
-    private static bool EmitByteHits(ReadOnlySpan<byte> bytes, string relativePath, List<Hit> hits, List<SearchMatch> matches, int? maxLines, RawSink? raw)
+    private static bool EmitByteHits(ReadOnlySpan<byte> bytes, string relativePath, List<Hit> hits, List<SearchMatch> matches, int? maxLines, RawSink? raw, bool captureLine)
     {
         hits.Sort(static (left, right) =>
         {
@@ -996,7 +1030,7 @@ internal sealed class MatchPlan
                 else
                 {
                     sharedAscii = lineAscii;
-                    sharedText = Encoding.UTF8.GetString(lineSpan);
+                    sharedText = captureLine ? Encoding.UTF8.GetString(lineSpan) : "";
                 }
             }
 

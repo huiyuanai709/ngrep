@@ -22,6 +22,9 @@ internal sealed class LiteralQuery
     private readonly SimdLiteralScanner[]? _eachSensitive;
     private readonly SimdLiteralScanner[]? _eachInsensitive;
     private readonly int[]? _orLengths;
+    private readonly SimdLiteralScanner? _suffixSensitive;
+    private readonly SimdLiteralScanner? _suffixInsensitive;
+    private readonly int _suffixLength;
 
     private LiteralQuery(Clause[] clauses)
     {
@@ -67,6 +70,8 @@ internal sealed class LiteralQuery
             _eachInsensitive = null;
             _orLengths = null;
         }
+
+        _suffixLength = CompileSuffix(clauses, out _suffixSensitive, out _suffixInsensitive);
     }
 
     public bool TrigramSafe { get; }
@@ -178,6 +183,119 @@ internal sealed class LiteralQuery
             {
                 lines[i] |= acc[i];
             }
+        }
+    }
+
+    /// <summary>
+    /// Offsets of one required literal per clause, the last literal in the pattern.
+    /// False when a clause has no ASCII literal of length two or more, or the literals differ in length.
+    /// The list is sorted. A match of a suffix pattern ends at <c>offset + length</c>.
+    /// </summary>
+    public bool TrySuffixOffsets(ReadOnlySpan<byte> bytes, bool ignoreCase, List<int> offsets, out int length)
+    {
+        offsets.Clear();
+        length = 0;
+        if (_suffixLength < 2 || _suffixSensitive == null)
+        {
+            return false;
+        }
+
+        length = _suffixLength;
+        var scanner = ignoreCase ? _suffixInsensitive! : _suffixSensitive;
+        AddOffsets(bytes, scanner, length, offsets);
+        if (offsets.Count > 1)
+        {
+            offsets.Sort();
+            var write = 1;
+            for (var read = 1; read < offsets.Count; read++)
+            {
+                if (offsets[read] != offsets[write - 1])
+                {
+                    offsets[write++] = offsets[read];
+                }
+            }
+
+            if (write < offsets.Count)
+            {
+                offsets.RemoveRange(write, offsets.Count - write);
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// One scanner for the literals a match must end with. Zero when any clause
+    /// has no such literal, or the literals differ in length. A pure literal
+    /// alternation and a pattern such as <c>\w+Exception</c> both land here;
+    /// <c>Exception\w+</c> does not, because the match continues past the literal.
+    /// </summary>
+    private static int CompileSuffix(Clause[] clauses, out SimdLiteralScanner? sensitive, out SimdLiteralScanner? insensitive)
+    {
+        sensitive = null;
+        insensitive = null;
+        if (clauses.Length == 0)
+        {
+            return 0;
+        }
+
+        var length = -1;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var needles = new List<byte[]>(clauses.Length);
+        foreach (var clause in clauses)
+        {
+            var suffix = clause.Suffix;
+            if (string.IsNullOrEmpty(suffix) || suffix.Length < 2 || !TryAscii(suffix, out var bytes))
+            {
+                return 0;
+            }
+
+            if (length < 0)
+            {
+                length = bytes.Length;
+            }
+            else if (length != bytes.Length)
+            {
+                return 0;
+            }
+
+            if (seen.Add(suffix))
+            {
+                needles.Add(bytes);
+            }
+        }
+
+        if (needles.Count == 0)
+        {
+            return 0;
+        }
+
+        sensitive = SimdLiteralScanner.Create(needles, ignoreCase: false);
+        insensitive = SimdLiteralScanner.Create(needles, ignoreCase: true);
+        return length;
+    }
+
+    private static void AddOffsets(ReadOnlySpan<byte> bytes, SimdLiteralScanner scanner, int length, List<int> offsets)
+    {
+        var from = 0;
+        var last = -1;
+        while (from <= bytes.Length - length)
+        {
+            var rel = scanner.IndexOfAny(bytes[from..]);
+            if (rel < 0)
+            {
+                return;
+            }
+
+            var index = from + rel;
+            if (index != last)
+            {
+                offsets.Add(index);
+                last = index;
+            }
+
+            // One byte later so a needle that overlaps itself is not skipped.
+            from = index + 1;
         }
     }
 

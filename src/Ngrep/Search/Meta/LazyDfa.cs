@@ -17,8 +17,7 @@ internal sealed class LazyDfa
     private readonly PikeProgram _pike;
     private readonly PikeProgram.Inst[] _insts;
     private readonly byte[] _classOf;
-    private readonly int _classCount;
-    private readonly int[][] _rows;
+    private readonly ushort[] _forward;
     private readonly bool[] _endMatch;
     private readonly int[] _initial;
     private readonly bool _contextFree;
@@ -26,14 +25,19 @@ internal sealed class LazyDfa
     private readonly int _matchPc;
     private readonly List<int>[] _epsPred;
     private readonly List<ClassPred>[] _classPred;
-    private readonly int _passive;
-    private readonly SearchValues<byte>? _progress;
+    private readonly SearchValues<byte>?[] _skip;
+    private readonly int[] _anchored;
+    private readonly int[][]? _revRows;
+    private readonly ushort[]? _revFlatBytes;
+    private readonly bool[]? _revSave;
+    private readonly int[]? _revOrigin;
+    private readonly SearchValues<byte>?[]? _revSkip;
+    private readonly bool _revFlat;
 
     private LazyDfa(
         PikeProgram pike,
         byte[] classOf,
-        int classCount,
-        int[][] rows,
+        ushort[] forward,
         bool[] endMatch,
         int[] initial,
         bool contextFree,
@@ -41,14 +45,19 @@ internal sealed class LazyDfa
         int matchPc,
         List<int>[] epsPred,
         List<ClassPred>[] classPred,
-        int passive,
-        SearchValues<byte>? progress)
+        SearchValues<byte>?[] skip,
+        int[] anchored,
+        int[][]? revRows,
+        ushort[]? revFlatBytes,
+        bool[]? revSave,
+        int[]? revOrigin,
+        SearchValues<byte>?[]? revSkip,
+        bool revFlat)
     {
         _pike = pike;
         _insts = pike.Instructions;
         _classOf = classOf;
-        _classCount = classCount;
-        _rows = rows;
+        _forward = forward;
         _endMatch = endMatch;
         _initial = initial;
         _contextFree = contextFree;
@@ -56,9 +65,18 @@ internal sealed class LazyDfa
         _matchPc = matchPc;
         _epsPred = epsPred;
         _classPred = classPred;
-        _passive = passive;
-        _progress = progress;
+        _skip = skip;
+        _anchored = anchored;
+        _revRows = revRows;
+        _revFlatBytes = revFlatBytes;
+        _revSave = revSave;
+        _revOrigin = revOrigin;
+        _revSkip = revSkip;
+        _revFlat = revFlat;
     }
+
+    /// <summary>No <c>^ $ \b \B \A \z</c>. Newline is an ordinary byte the pattern's classes do not match.</summary>
+    internal bool ContextFree => _contextFree;
 
     public static bool TryCreate(PikeProgram pike, out LazyDfa dfa)
     {
@@ -119,18 +137,26 @@ internal sealed class LazyDfa
             return false;
         }
 
-        SearchValues<byte>? progress = null;
-        var passive = 0;
-        if (!anchors)
+        var rows = builder.Rows;
+        var skip = BuildSkips(rows, classOf);
+        int[][]? revRows = null;
+        bool[]? revSave = null;
+        int[]? revOrigin = null;
+        SearchValues<byte>?[]? revSkip = null;
+        var revFlat = !anchors;
+        if (RevBuilder.TryBuild(insts, classOf, classCount, reps, save, match, builder.EpsPred, builder.ClassPred, !anchors, out var built))
         {
-            progress = builder.ProgressBytes(out passive);
+            revRows = built.Rows;
+            revSave = built.Save;
+            revOrigin = built.Origin;
+            revSkip = built.Skip;
+            revFlat = built.Flat;
         }
 
         dfa = new LazyDfa(
             pike,
             classOf,
-            classCount,
-            builder.Rows,
+            Expand(rows, classOf),
             builder.EndMatch,
             builder.Initial,
             !anchors,
@@ -138,8 +164,14 @@ internal sealed class LazyDfa
             match,
             builder.EpsPred,
             builder.ClassPred,
-            passive,
-            progress);
+            skip,
+            builder.Anchored,
+            revFlat ? null : revRows,
+            revFlat && revRows != null ? Expand(revRows, classOf) : null,
+            revSave,
+            revOrigin,
+            revSkip,
+            revFlat);
         return true;
     }
 
@@ -182,9 +214,9 @@ internal sealed class LazyDfa
         var pos = from;
         while (true)
         {
-            if (_progress != null && pos < text.Length && IsIdle(state))
+            if (_skip[state] is { } progress && pos < text.Length)
             {
-                var rel = text[pos..].IndexOfAny(_progress);
+                var rel = text[pos..].IndexOfAny(progress);
                 if (rel < 0)
                 {
                     pos = text.Length;
@@ -205,7 +237,7 @@ internal sealed class LazyDfa
                 break;
             }
 
-            var packed = _rows[state][_classOf[text[pos]]];
+            var packed = _forward[(state << 8) | text[pos]];
             if ((packed & 1) != 0)
             {
                 lastEnd = pos;
@@ -227,7 +259,7 @@ internal sealed class LazyDfa
         }
 
         end = lastEnd;
-        start = ReverseStart(text, end);
+        start = MatchStart(text, end);
         if (start < from || start > end)
         {
             if (!_pike.TryFind(text, from, out start, out var length))
@@ -241,7 +273,222 @@ internal sealed class LazyDfa
         return end >= start;
     }
 
-    private bool IsIdle(int state) => _passive != 0 && state == _passive;
+    /// <summary>
+    /// Leftmost start of a match that ends at <paramref name="end"/>.
+    /// The reverse byte table answers it when it was built; otherwise the NFA walk does.
+    /// </summary>
+    internal int MatchStart(ReadOnlySpan<byte> text, int end)
+    {
+        if ((uint)end > (uint)text.Length)
+        {
+            return ReverseStart(text, end);
+        }
+
+        if (_revFlat)
+        {
+            return _revFlatBytes == null ? ReverseStart(text, end) : ReverseFlat(text, end);
+        }
+
+        return _revRows == null ? ReverseStart(text, end) : ReverseContext(text, end);
+    }
+
+    /// <summary>
+    /// Class rows expanded to one transition per byte. The hot loop is then a single indexed load.
+    /// State ids stay inside <see cref="MaxStates"/>, so the packed forward word fits in 16 bits.
+    /// </summary>
+    private static ushort[] Expand(int[][] rows, byte[] classOf)
+    {
+        var dense = new ushort[rows.Length * 256];
+        for (var state = 1; state < rows.Length; state++)
+        {
+            var row = rows[state];
+            var dest = state << 8;
+            for (var b = 0; b < 256; b++)
+            {
+                dense[dest + b] = (ushort)row[classOf[b]];
+            }
+        }
+
+        return dense;
+    }
+
+    /// <summary>
+    /// Leftmost-first end of a match that must start at <paramref name="start"/> and must
+    /// not read at or past <paramref name="limit"/>. <paramref name="limit"/> is the end of
+    /// the line for a pattern that cannot cross a newline, treated as the end of the text
+    /// the way a line slice is.
+    /// </summary>
+    internal bool TryAnchored(ReadOnlySpan<byte> text, int start, int limit, out int end)
+    {
+        end = 0;
+        if ((uint)start > (uint)limit || (uint)limit > (uint)text.Length)
+        {
+            return false;
+        }
+
+        var state = _anchored[Context(text, start)];
+        var lastEnd = -1;
+        var pos = start;
+        while (pos < limit)
+        {
+            if (_skip[state] is { } progress)
+            {
+                var rel = text[pos..limit].IndexOfAny(progress);
+                if (rel < 0)
+                {
+                    pos = limit;
+                    break;
+                }
+
+                if (rel > 0)
+                {
+                    pos += rel;
+                }
+            }
+
+            var packed = _forward[(state << 8) | text[pos]];
+            if ((packed & 1) != 0)
+            {
+                lastEnd = pos;
+            }
+
+            var next = packed >>> 1;
+            if (next == 0)
+            {
+                break;
+            }
+
+            state = next;
+            pos++;
+        }
+
+        if (pos >= limit && state > 0 && _endMatch[state])
+        {
+            lastEnd = limit;
+        }
+
+        if (lastEnd < start)
+        {
+            return false;
+        }
+
+        end = lastEnd;
+        return true;
+    }
+
+    private int ReverseFlat(ReadOnlySpan<byte> text, int end)
+    {
+        var state = _revOrigin![0];
+        if (state == 0)
+        {
+            return -1;
+        }
+
+        var trans = _revFlatBytes!;
+        var save = _revSave!;
+        var skip = _revSkip!;
+        var best = save[state] ? end : -1;
+        var pos = end;
+        while (pos > 0 && state != 0)
+        {
+            if (skip[state] is { } leaving)
+            {
+                var rel = text[..pos].LastIndexOfAny(leaving);
+                if (rel < 0)
+                {
+                    if (save[state])
+                    {
+                        best = 0;
+                    }
+
+                    break;
+                }
+
+                if (rel < pos - 1)
+                {
+                    if (save[state])
+                    {
+                        best = rel + 1;
+                    }
+
+                    pos = rel + 1;
+                    continue;
+                }
+            }
+
+            var next = trans[(state << 8) | text[pos - 1]];
+            if (next == 0)
+            {
+                break;
+            }
+
+            pos--;
+            state = next;
+            if (save[state])
+            {
+                best = pos;
+            }
+        }
+
+        return best;
+    }
+
+    private int ReverseContext(ReadOnlySpan<byte> text, int end)
+    {
+        var state = _revOrigin![OriginKey(text, end)];
+        if (state == 0)
+        {
+            return -1;
+        }
+
+        var rows = _revRows!;
+        var save = _revSave!;
+        var cls = _classOf;
+        var best = save[state] ? end : -1;
+        var pos = end;
+        while (pos > 0 && state != 0)
+        {
+            var b = text[pos - 1];
+            var next = rows[state][(cls[b] << 3) + Context(text, pos - 1)];
+            if (next == 0)
+            {
+                break;
+            }
+
+            pos--;
+            state = next;
+            if (save[state])
+            {
+                best = pos;
+            }
+        }
+
+        return best;
+    }
+
+    private int OriginKey(ReadOnlySpan<byte> text, int end)
+    {
+        var ctx = Context(text, end);
+        int kind;
+        if (end >= text.Length)
+        {
+            kind = 0;
+        }
+        else if (text[end] == (byte)'\n')
+        {
+            kind = 1;
+        }
+        else if (IsWord(text[end]))
+        {
+            kind = 2;
+        }
+        else
+        {
+            kind = 3;
+        }
+
+        return (kind << 3) | ctx;
+    }
 
     private int Context(ReadOnlySpan<byte> text, int from)
     {
@@ -543,6 +790,7 @@ internal sealed class LazyDfa
         private readonly byte[] _reps;
         private readonly bool _contextFree;
         private readonly int _unanchored;
+        private readonly int _anchoredPc;
         private readonly int[] _stamp;
         private readonly List<int>[] _epsPred;
         private readonly List<ClassPred>[] _classPred;
@@ -562,6 +810,7 @@ internal sealed class LazyDfa
             _reps = reps;
             _contextFree = contextFree;
             _unanchored = pike.UnanchoredStart;
+            _anchoredPc = pike.AnchoredStart;
             _stamp = new int[insts.Length];
             _epsPred = new List<int>[insts.Length];
             _classPred = new List<ClassPred>[insts.Length];
@@ -605,6 +854,8 @@ internal sealed class LazyDfa
 
         public int[] Initial { get; private set; } = new int[8];
 
+        public int[] Anchored { get; private set; } = new int[8];
+
         public List<int>[] EpsPred => _epsPred;
 
         public List<ClassPred>[] ClassPred => _classPred;
@@ -630,11 +881,35 @@ internal sealed class LazyDfa
                 Initial[ctx] = id;
             }
 
+            seed[0] = _anchoredPc;
+            for (var ctx = 0; ctx < 8; ctx++)
+            {
+                if (_contextFree && ctx != 0)
+                {
+                    Anchored[ctx] = Anchored[0];
+                    continue;
+                }
+
+                var id = Intern(seed, (byte)ctx);
+                if (id <= 0)
+                {
+                    return false;
+                }
+
+                Anchored[ctx] = id;
+            }
+
             var queue = new Queue<int>();
             var queued = new HashSet<int>();
             for (var ctx = 0; ctx < 8; ctx++)
             {
                 var id = Initial[ctx];
+                if (id > 0 && queued.Add(id))
+                {
+                    queue.Enqueue(id);
+                }
+
+                id = Anchored[ctx];
                 if (id > 0 && queued.Add(id))
                 {
                     queue.Enqueue(id);
@@ -668,55 +943,6 @@ internal sealed class LazyDfa
             }
 
             return true;
-        }
-
-        public SearchValues<byte>? ProgressBytes(out int passive)
-        {
-            passive = 0;
-            var bestSelf = 192;
-            for (var state = 1; state < _rows.Count; state++)
-            {
-                var row = _rows[state];
-                var self = 0;
-                for (var b = 0; b < 256; b++)
-                {
-                    var packed = row[_classOf[b]];
-                    if ((packed & 1) == 0 && (packed >>> 1) == state)
-                    {
-                        self++;
-                    }
-                }
-
-                if (self > bestSelf)
-                {
-                    bestSelf = self;
-                    passive = state;
-                }
-            }
-
-            if (passive == 0)
-            {
-                return null;
-            }
-
-            var idle = _rows[passive];
-            var progress = new List<byte>(8);
-            for (var b = 0; b < 256; b++)
-            {
-                var packed = idle[_classOf[b]];
-                if ((packed & 1) != 0 || (packed >>> 1) != passive)
-                {
-                    progress.Add((byte)b);
-                }
-            }
-
-            if (progress.Count == 0 || progress.Count > 64)
-            {
-                passive = 0;
-                return null;
-            }
-
-            return SearchValues.Create(progress.ToArray());
         }
 
         private bool TryStep(int state, byte value, bool atEnd, out bool saw, out int next)
@@ -941,6 +1167,378 @@ internal sealed class LazyDfa
             }
 
             return hash.ToHashCode();
+        }
+    }
+
+    private static SearchValues<byte>?[] BuildSkips(int[][] rows, byte[] classOf)
+    {
+        var skips = new SearchValues<byte>?[rows.Length];
+        for (var state = 1; state < rows.Length; state++)
+        {
+            var row = rows[state];
+            if (row.Length == 0)
+            {
+                continue;
+            }
+
+            var self = 0;
+            var leaving = new List<byte>(8);
+            for (var b = 0; b < 256; b++)
+            {
+                var packed = row[classOf[b]];
+                if ((packed & 1) == 0 && (packed >>> 1) == state)
+                {
+                    self++;
+                }
+                else
+                {
+                    leaving.Add((byte)b);
+                }
+            }
+
+            if (self >= 192 && leaving.Count > 0 && leaving.Count <= 64)
+            {
+                skips[state] = SearchValues.Create(leaving.ToArray());
+            }
+        }
+
+        return skips;
+    }
+
+    /// <summary>
+    /// Reverse byte table. A state is the NFA positions reachable at one match cursor.
+    /// Stepping on the previous byte is one lookup. Patterns that blow the cap keep the NFA walk.
+    /// </summary>
+    private sealed class RevBuilder
+    {
+        private const int MaxStates = 4096;
+
+        private readonly PikeProgram.Inst[] _insts;
+        private readonly int _classCount;
+        private readonly byte[] _reps;
+        private readonly int _save;
+        private readonly int _match;
+        private readonly List<int>[] _epsPred;
+        private readonly List<ClassPred>[] _classPred;
+        private readonly bool _flat;
+        private readonly int[] _stamp;
+        private readonly List<int[]> _states = [];
+        private readonly Dictionary<StateKey, int> _ids = new(64);
+        private readonly List<int[]> _rows = [Array.Empty<int>()];
+        private readonly List<bool> _saveAt = [false];
+        private readonly List<int> _seeds = new(8);
+        private readonly List<int> _stack = new(8);
+        private readonly List<int> _into = new(8);
+        private int _gen = 1;
+        private bool _overflow;
+
+        private RevBuilder(
+            PikeProgram.Inst[] insts,
+            int classCount,
+            byte[] reps,
+            int save,
+            int match,
+            List<int>[] epsPred,
+            List<ClassPred>[] classPred,
+            bool flat)
+        {
+            _insts = insts;
+            _classCount = classCount;
+            _reps = reps;
+            _save = save;
+            _match = match;
+            _epsPred = epsPred;
+            _classPred = classPred;
+            _flat = flat;
+            _stamp = new int[insts.Length];
+        }
+
+        internal readonly struct Table(int[][] rows, bool[] save, int[] origin, SearchValues<byte>?[] skip, bool flat)
+        {
+            public int[][] Rows { get; } = rows;
+            public bool[] Save { get; } = save;
+            public int[] Origin { get; } = origin;
+            public SearchValues<byte>?[] Skip { get; } = skip;
+            public bool Flat { get; } = flat;
+        }
+
+        public static bool TryBuild(
+            PikeProgram.Inst[] insts,
+            byte[] classOf,
+            int classCount,
+            byte[] reps,
+            int save,
+            int match,
+            List<int>[] epsPred,
+            List<ClassPred>[] classPred,
+            bool flat,
+            out Table table)
+        {
+            var rev = new RevBuilder(insts, classCount, reps, save, match, epsPred, classPred, flat);
+            if (!rev.Explore(out var origin))
+            {
+                table = default;
+                return false;
+            }
+
+            var rows = rev._rows.ToArray();
+            var saveAt = rev._saveAt.ToArray();
+            var skip = flat ? BuildReverseSkips(rows, classOf) : new SearchValues<byte>?[rows.Length];
+            table = new Table(rows, saveAt, origin, skip, flat);
+            return true;
+        }
+
+        private bool Explore(out int[] origin)
+        {
+            origin = new int[_flat ? 1 : 32];
+            if (_flat)
+            {
+                origin[0] = CloseMatch(0, eol: false, eos: false, rightWord: false);
+            }
+            else
+            {
+                for (var kind = 0; kind < 4; kind++)
+                {
+                    var eos = kind == 0;
+                    var eol = kind == 0 || kind == 1;
+                    var rightWord = kind == 2;
+                    for (var ctx = 0; ctx < 8; ctx++)
+                    {
+                        origin[(kind << 3) | ctx] = CloseMatch((byte)ctx, eol, eos, rightWord);
+                    }
+                }
+            }
+
+            if (_overflow)
+            {
+                return false;
+            }
+
+            var queue = new Queue<int>();
+            var queued = new HashSet<int>();
+            foreach (var id in origin)
+            {
+                if (id > 0 && queued.Add(id))
+                {
+                    queue.Enqueue(id);
+                }
+            }
+
+            var ctxCount = _flat ? 1 : 8;
+            while (queue.Count > 0)
+            {
+                var state = queue.Dequeue();
+                var row = _rows[state];
+                for (var cls = 0; cls < _classCount; cls++)
+                {
+                    var rep = _reps[cls];
+                    var eol = rep == (byte)'\n';
+                    var rightWord = IsWord(rep);
+                    for (var dest = 0; dest < ctxCount; dest++)
+                    {
+                        var next = Step(state, rep, (byte)dest, eol, rightWord);
+                        row[(cls * ctxCount) + dest] = next;
+                        if (next > 0 && queued.Add(next))
+                        {
+                            queue.Enqueue(next);
+                        }
+                    }
+                }
+
+                if (_overflow)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private int CloseMatch(byte lookbehind, bool eol, bool eos, bool rightWord)
+        {
+            _seeds.Clear();
+            _seeds.Add(_match);
+            return Close(_seeds, lookbehind, eol, eos, rightWord);
+        }
+
+        private int Step(int state, byte rep, byte destCtx, bool eol, bool rightWord)
+        {
+            _seeds.Clear();
+            foreach (var pc in _states[state - 1])
+            {
+                foreach (var pred in _classPred[pc])
+                {
+                    if (MaskHas(pred, rep))
+                    {
+                        AddUnique(_seeds, pred.Pc);
+                    }
+                }
+            }
+
+            if (_seeds.Count == 0)
+            {
+                return 0;
+            }
+
+            return Close(_seeds, destCtx, eol, eos: false, rightWord);
+        }
+
+        private int Close(List<int> seeds, byte lookbehind, bool eol, bool eos, bool rightWord)
+        {
+            var token = ++_gen;
+            if (_gen == int.MaxValue)
+            {
+                Array.Clear(_stamp);
+                _gen = 1;
+                token = 1;
+            }
+
+            _into.Clear();
+            _stack.Clear();
+            for (var s = 0; s < seeds.Count; s++)
+            {
+                _stack.Add(seeds[s]);
+            }
+
+            for (var i = 0; i < _stack.Count; i++)
+            {
+                var pc = _stack[i];
+                if ((uint)pc >= (uint)_stamp.Length || _stamp[pc] == token)
+                {
+                    continue;
+                }
+
+                _stamp[pc] = token;
+                _into.Add(pc);
+                if (pc == _save)
+                {
+                    continue;
+                }
+
+                foreach (var pred in _epsPred[pc])
+                {
+                    if (Holds(pred, lookbehind, eol, eos, rightWord))
+                    {
+                        _stack.Add(pred);
+                    }
+                }
+            }
+
+            if (_into.Count == 0)
+            {
+                return 0;
+            }
+
+            _into.Sort();
+            var copy = new int[_into.Count];
+            for (var i = 0; i < _into.Count; i++)
+            {
+                copy[i] = _into[i];
+            }
+
+            return Intern(copy);
+        }
+
+        private int Intern(int[] pcs)
+        {
+            if (pcs.Length > 32 || _states.Count >= MaxStates)
+            {
+                _overflow = true;
+                return 0;
+            }
+
+            var key = new StateKey(pcs, 0);
+            if (_ids.TryGetValue(key, out var id))
+            {
+                return id;
+            }
+
+            id = _states.Count + 1;
+            _states.Add(pcs);
+            _ids[key] = id;
+            var width = _flat ? _classCount : _classCount * 8;
+            _rows.Add(new int[width]);
+            var saw = false;
+            foreach (var pc in pcs)
+            {
+                if (pc == _save)
+                {
+                    saw = true;
+                    break;
+                }
+            }
+
+            _saveAt.Add(saw);
+            return id;
+        }
+
+        private bool Holds(int pc, byte lookbehind, bool eol, bool eos, bool rightWord)
+        {
+            switch (_insts[pc].Op)
+            {
+                case PikeProgram.Op.Bol:
+                    return (lookbehind & CtxStart) != 0 || (lookbehind & CtxNl) != 0;
+                case PikeProgram.Op.Eol:
+                    return eol;
+                case PikeProgram.Op.Bos:
+                    return (lookbehind & CtxStart) != 0;
+                case PikeProgram.Op.Eos:
+                case PikeProgram.Op.Eow:
+                    return eos;
+                case PikeProgram.Op.Word:
+                    return ((lookbehind & CtxWord) != 0) != rightWord;
+                case PikeProgram.Op.NotWord:
+                    return ((lookbehind & CtxWord) != 0) == rightWord;
+                default:
+                    return true;
+            }
+        }
+
+        private static void AddUnique(List<int> list, int pc)
+        {
+            foreach (var have in list)
+            {
+                if (have == pc)
+                {
+                    return;
+                }
+            }
+
+            list.Add(pc);
+        }
+
+        private static SearchValues<byte>?[] BuildReverseSkips(int[][] rows, byte[] classOf)
+        {
+            var skips = new SearchValues<byte>?[rows.Length];
+            for (var state = 1; state < rows.Length; state++)
+            {
+                var row = rows[state];
+                if (row.Length == 0)
+                {
+                    continue;
+                }
+
+                var self = 0;
+                var leaving = new List<byte>(4);
+                for (var b = 0; b < 256; b++)
+                {
+                    if (row[classOf[b]] == state)
+                    {
+                        self++;
+                    }
+                    else
+                    {
+                        leaving.Add((byte)b);
+                    }
+                }
+
+                if (self >= 192 && leaving.Count > 0 && leaving.Count <= 64)
+                {
+                    skips[state] = SearchValues.Create(leaving.ToArray());
+                }
+            }
+
+            return skips;
         }
     }
 

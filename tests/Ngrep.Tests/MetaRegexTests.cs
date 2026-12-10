@@ -70,6 +70,7 @@ public class MetaRegexTests
             "prefix TODO and FIXME suffix\n",
             new string('x', 40) + "ab12" + new string('y', 20) + "\n" + new string('c', 8) + "\n",
             "fooException\r\nnone\r\nBarException\r\n",
+            "aExceptionException\naException bException\nfoo bar bar\nExceptional\n",
         };
         foreach (var pattern in patterns)
         {
