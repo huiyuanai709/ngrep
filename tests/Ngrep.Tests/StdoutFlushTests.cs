@@ -136,7 +136,14 @@ public class StdoutFlushTests
     {
         WithStdout(isTerminal: false, stream =>
         {
-            File(OutputFormat.Text, RawBatch());
+            var output = new MachineOutput.MatchStream(
+                OutputFormat.Text,
+                new SearchPresentation(ReportMode.Matches, OnlyMatching: false, Color: false),
+                holdAutoHeading: false);
+            output.File(RawBatch());
+            Assert.Equal(0, stream.Writes);
+            output.Complete(new SearchOutcome { Matches = [] });
+            // The block buffer holds the file. The underlying stream is still quiet.
             Assert.Equal(0, stream.Writes);
             Console.Out.Flush();
             AssertLinesLeaveTogether(stream, "alpha-unique", "beta-unique");

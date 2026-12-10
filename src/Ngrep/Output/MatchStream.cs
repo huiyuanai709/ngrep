@@ -123,6 +123,16 @@ internal static partial class MachineOutput
             WriteMatchFile(batch.Matches);
         }
 
+        /// <summary>
+        /// Pushes buffered text. A directory search batches raw rows across files; the next root
+        /// has to start after that buffer so path order stays the order the roots were searched.
+        /// </summary>
+        public void FlushBuffered()
+        {
+            FlushRaw();
+            FlushSink();
+        }
+
         public void Complete(SearchOutcome outcome)
         {
             if (_held != null)
@@ -130,6 +140,8 @@ internal static partial class MachineOutput
                 WriteMatchFile(_held);
                 _held = null;
             }
+
+            FlushBuffered();
 
             switch (_presentation.Report)
             {
@@ -468,8 +480,6 @@ internal static partial class MachineOutput
                     FlushRaw();
                 }
             }
-
-            FlushRaw();
         }
 
         private void FlushRaw()
@@ -491,6 +501,7 @@ internal static partial class MachineOutput
             }
 
             // The heading is written directly, so buffered records must land first.
+            FlushRaw();
             FlushSink();
             if (_headingStarted)
             {
