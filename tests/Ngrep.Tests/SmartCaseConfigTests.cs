@@ -74,7 +74,7 @@ public class SmartCaseConfigTests
     }
 
     [Fact]
-    public void Config_is_prepended_and_skipped_for_help_index_and_watch()
+    public void Config_is_prepended_and_skipped_for_help()
     {
         Assert.Equal(new[] { "--smart-case", "foo", "src" }, SearchSyntax.PrependConfig(["foo", "src"], ["--smart-case"]));
         Assert.Equal(
@@ -94,8 +94,8 @@ public class SmartCaseConfigTests
             SearchSyntax.Rewrite(["-nEe", "--no-config", "src"]));
         Assert.True(SearchSyntax.SkipsConfig(["--help"]));
         Assert.True(SearchSyntax.SkipsConfig(["search", "--help"]));
-        Assert.True(SearchSyntax.SkipsConfig(["index", "src"]));
-        Assert.True(SearchSyntax.SkipsConfig(["watch", "src"]));
+        Assert.False(SearchSyntax.SkipsConfig(["index", "src"]));
+        Assert.False(SearchSyntax.SkipsConfig(["watch", "src"]));
         Assert.True(SearchSyntax.SkipsConfig([]));
         Assert.False(SearchSyntax.SkipsConfig(["foo"]));
         Assert.False(SearchSyntax.SkipsConfig(["search", "foo"]));
@@ -225,9 +225,6 @@ public class SmartCaseConfigTests
             Expect(ExitCodes.Success, help);
             Assert.Contains("search", help.Stdout, StringComparison.Ordinal);
             Assert.DoesNotContain("cannot read", help.Stderr, StringComparison.Ordinal);
-
-            var indexed = Run("index", tree.Root, "-q");
-            Expect(ExitCodes.Success, indexed);
         }
 
         using (var _ = Env("NGREP_CONFIG_PATH", ""))
@@ -298,11 +295,10 @@ public class SmartCaseConfigTests
     }
 
     [Fact]
-    public void Indexed_search_honors_smart_case()
+    public void Smart_case_search_folds_only_patterns_without_uppercase()
     {
         using var tree = Temp();
         File.WriteAllText(tree.File("a.txt"), "Foo\nfoo\n");
-        Expect(ExitCodes.Success, Run("index", tree.Root, "-q"));
         Assert.Equal("a.txt:1:1:Foo\na.txt:2:1:foo", Hit("-S", "foo", tree.Root));
         Assert.Equal("a.txt:1:1:Foo", Hit("-S", "Foo", tree.Root));
     }

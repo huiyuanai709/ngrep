@@ -1,6 +1,5 @@
 using Ngrep.Cli;
 using Ngrep.Ignore;
-using Ngrep.Indexing;
 using Ngrep.Search;
 
 namespace Ngrep.Tests;
@@ -244,13 +243,10 @@ public class IglobIgnoreFileTests
             File.WriteAllText(Path.Combine(root, "other.log"), "needle\n");
             File.WriteAllText(Path.Combine(root, "sub", "nested.log"), "needle\n");
             File.WriteAllText(Path.Combine(root, "sub", "drop.log"), "needle\n");
-            Indexer.Build(root);
 
             var rules = Path.Combine(root, "extra.ignore");
             File.WriteAllText(rules, "*.log\ndrop.txt\n");
             var filtered = Search(root, rules);
-            Assert.True(filtered.UsedIndex);
-            Assert.Null(filtered.Note);
             Assert.Equal(["keep.log", "plain.txt", "sub/nested.log"], PathsOf(filtered));
         }
         finally
@@ -316,7 +312,7 @@ public class IglobIgnoreFileTests
     private static string[] Walk(string root, IgnorePolicy policy)
     {
         var stats = new WalkStats();
-        return TreeWalker.Enumerate(root, null, stats, policy, includeHidden: false)
+        return TreeWalker.Enumerate(root, stats, policy, includeHidden: false)
             .Select(file => file.RelativePath)
             .OrderBy(path => path, StringComparer.Ordinal)
             .ToArray();

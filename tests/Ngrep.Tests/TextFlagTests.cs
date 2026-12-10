@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using Ngrep.Cli;
-using Ngrep.Indexing;
 using Ngrep.Text;
 
 namespace Ngrep.Tests;
@@ -70,7 +69,6 @@ public class TextFlagTests
         using var tree = Temp();
         File.WriteAllText(tree.File("a.txt"), "text\n");
         File.WriteAllBytes(tree.File("icon.bin"), "xx\0NEEDLE\n"u8.ToArray());
-        Indexer.Build(tree.Root);
 
         var skipped = Lines("NEEDLE", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.NoMatches, skipped.Code);
@@ -79,12 +77,10 @@ public class TextFlagTests
         Assert.Equal(ExitCodes.Success, text.Code);
         Assert.Contains("icon.bin", text.Stdout, StringComparison.Ordinal);
         Assert.Contains("NEEDLE", text.Stdout, StringComparison.Ordinal);
-        Assert.Contains("scanned content (--text)", text.Stderr, StringComparison.Ordinal);
-        Assert.DoesNotContain("--binary", text.Stderr, StringComparison.Ordinal);
 
         var both = Lines("--binary", "--text", "NEEDLE", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.Success, both.Code);
-        Assert.Contains("scanned content (--binary, --text)", both.Stderr, StringComparison.Ordinal);
+        Assert.Contains("icon.bin", both.Stdout, StringComparison.Ordinal);
 
         using var doc = JsonDocument.Parse(Lines("--text", "NEEDLE", tree.Root, "--format", "ndjson", "-j", "1").Stdout.Trim());
         Assert.Equal("icon.bin", doc.RootElement.GetProperty("path").GetString());

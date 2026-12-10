@@ -1,6 +1,5 @@
 using Ngrep.Cli;
 using Ngrep.Ignore;
-using Ngrep.Indexing;
 using Ngrep.Search;
 
 namespace Ngrep.Tests;
@@ -274,20 +273,14 @@ public class IgnoreSourceTests
             File.WriteAllText(Path.Combine(root, "keep.txt"), "needle\n");
             File.WriteAllText(Path.Combine(root, "a.log"), "needle\n");
             File.WriteAllText(Path.Combine(root, "b.skip"), "needle\n");
-            Indexer.Build(root);
 
             var indexed = Search(root, noIgnore: false, noIgnoreVcs: false);
-            Assert.True(indexed.UsedIndex);
             Assert.Equal(["keep.txt"], PathsOf(indexed));
 
             var vcs = Search(root, noIgnore: false, noIgnoreVcs: true);
-            Assert.False(vcs.UsedIndex);
-            Assert.Contains("--no-ignore-vcs", vcs.Note, StringComparison.Ordinal);
             Assert.Equal(["a.log", "keep.txt"], PathsOf(vcs));
 
             var all = Search(root, noIgnore: true, noIgnoreVcs: false);
-            Assert.False(all.UsedIndex);
-            Assert.Contains("--no-ignore", all.Note, StringComparison.Ordinal);
             Assert.Equal(["a.log", "b.skip", "keep.txt"], PathsOf(all));
         }
         finally
@@ -378,7 +371,7 @@ public class IgnoreSourceTests
     private static string[] Walk(string root, IgnorePolicy? policy = null)
     {
         var stats = new WalkStats();
-        return TreeWalker.Enumerate(root, null, stats, policy, includeHidden: false)
+        return TreeWalker.Enumerate(root, stats, policy, includeHidden: false)
             .Select(file => file.RelativePath)
             .OrderBy(path => path, StringComparer.Ordinal)
             .ToArray();

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text;
-using Ngrep.Indexing;
 using Ngrep.Ignore;
 using Ngrep.Search;
 using Ngrep.Text;
@@ -14,7 +13,7 @@ using Ngrep.Text;
 // Optional args[1] is an ngrep binary (Native AOT) timed as a subprocess.
 var files = args.Length > 0 && int.TryParse(args[0], out var parsed) ? parsed : 2500;
 // "quick" builds the corpora, prints the literal rows, and stops: for A/B runs of the
-// scheduler without waiting on the index, tiny-tree, and process rows.
+// scheduler without waiting on the tiny-tree and process rows.
 var quick = args.Contains("quick");
 var ngrepBin = args.Length > 1 && File.Exists(args[1]) ? Path.GetFullPath(args[1]) : null;
 var smallBytes = 32 * 1024;
@@ -114,17 +113,6 @@ try
     var tinyFiles = WriteTiny(tiny, dirs: 40, sub: 20, perDir: 15);
     var tinySingle = await TimeSingleFile(Path.Combine(tiny, "src", "d39", "s19", "f14.cs"), "token");
 
-    var buildClock = Stopwatch.StartNew();
-    var built = Indexer.Build(root);
-    buildClock.Stop();
-    var rebuildClock = Stopwatch.StartNew();
-    var rebuilt = Indexer.Build(root);
-    rebuildClock.Stop();
-    var rebuildParts = TimeRebuildParts(root, built.IndexPath);
-    var indexedHit = await TimeIndexed(root, "NEEDLE");
-    var indexedSelective = await TimeIndexed(root, "NEEDLE9");
-    var indexedMiss = await TimeIndexed(root, "unlikely-token-zz");
-    var indexCosts = TimeIndexParts(built.IndexPath);
     var tinyMiss = await TimeTiny(tiny, "unlikely-token-zz", ignore: true, quiet: false, list: false);
     var tinyMiss1 = await TimeTiny(tiny, "unlikely-token-zz", ignore: true, quiet: false, list: false, workers: 1);
     var tinyRead1 = TimeReadOnly(tiny);
@@ -136,13 +124,6 @@ try
     Print("tiny_single_file_scan", tinySingle);
     Print("tiny_ignore_miss_1w", tinyMiss1);
     Console.WriteLine($"tiny_read_only_1w_ms={tinyRead1:F1}");
-    Console.WriteLine($"index_build_ms={buildClock.Elapsed.TotalMilliseconds:F1} documents={built.Documents}");
-    Console.WriteLine($"index_rebuild_ms={rebuildClock.Elapsed.TotalMilliseconds:F1}");
-    Console.WriteLine($"index_rebuild_parts {rebuildParts}");
-    Percent("indexed_hit", indexedHit);
-    Percent("indexed_selective", indexedSelective);
-    Percent("indexed_miss", indexedMiss);
-    Console.WriteLine($"index_parts {indexCosts}");
     Print("tiny_ignore_miss", tinyMiss);
     Print("tiny_noignore_miss", tinyNoIgnore);
     Print("tiny_quiet_hit", tinyQuiet);
@@ -157,7 +138,7 @@ try
     }
 
     Console.WriteLine("hyperfine example (after `dotnet publish -c Release -r linux-x64`):");
-    Console.WriteLine($"  hyperfine -w 1 -r 3 'rg -F --no-ignore -uu unlikely-token-zz {root}' '<publish>/ngrep --scan --no-ignore --hidden unlikely-token-zz {root}'");
+    Console.WriteLine($"  hyperfine -w 1 -r 3 'rg -F --no-ignore -uu unlikely-token-zz {root}' '<publish>/ngrep --no-ignore --hidden unlikely-token-zz {root}'");
 }
 finally
 {
@@ -309,7 +290,6 @@ static SearchQuery Query(string root, string pattern, bool regex, bool filesWith
     Pattern = pattern,
     Path = root,
     Regex = regex,
-    ForceScan = true,
     NoIgnore = true,
     IncludeHidden = true,
     Report = filesWithMatches ? ReportMode.FilesWithMatches : ReportMode.Matches,
@@ -325,7 +305,6 @@ static async Task<(double Ms, int Files, int Matches)> TimeSingleFile(string fil
     {
         Pattern = pattern,
         Path = file,
-        ForceScan = true,
         Report = ReportMode.FilesWithMatches,
         MaxDegreeOfParallelism = 1,
     };
@@ -378,31 +357,31 @@ static (string Name, string[] Rg, string[] Grep, string[] Ngrep)[] PairedCases(s
     ("literal_miss",
         ["-F", "--no-ignore", "-uu", "unlikely-token-zz", root],
         ["-F", "-r", "unlikely-token-zz", root],
-        ["--scan", "--no-ignore", "--hidden", "unlikely-token-zz", root]),
+        ["--no-ignore", "--hidden", "unlikely-token-zz", root]),
     ("literal_confirm",
         ["-F", "--no-ignore", "-uu", "NEEDLE", root],
         ["-F", "-r", "NEEDLE", root],
-        ["--scan", "--no-ignore", "--hidden", "NEEDLE", root]),
+        ["--no-ignore", "--hidden", "NEEDLE", root]),
     ("regex_prefilter",
         ["--no-ignore", "-uu", "NEEDLE[0-9]", root],
         ["-E", "-r", "NEEDLE[0-9]", root],
-        ["-E", "--scan", "--no-ignore", "--hidden", "NEEDLE[0-9]", root]),
+        ["-E", "--no-ignore", "--hidden", "NEEDLE[0-9]", root]),
     ("large_miss",
         ["-F", "--no-ignore", "-uu", "unlikely-token-zz", largeRoot],
         ["-F", "-r", "unlikely-token-zz", largeRoot],
-        ["--scan", "--no-ignore", "--hidden", "unlikely-token-zz", largeRoot]),
+        ["--no-ignore", "--hidden", "unlikely-token-zz", largeRoot]),
     ("large_regex",
         ["--no-ignore", "-uu", "NEEDLE[0-9]", largeRoot],
         ["-E", "-r", "NEEDLE[0-9]", largeRoot],
-        ["-E", "--scan", "--no-ignore", "--hidden", "NEEDLE[0-9]", largeRoot]),
+        ["-E", "--no-ignore", "--hidden", "NEEDLE[0-9]", largeRoot]),
     ("regex_class_miss",
         ["--no-ignore", "-uu", "[abc]{8}", largeRoot],
         ["-E", "-r", "[abc]{8}", largeRoot],
-        ["-E", "--scan", "--no-ignore", "--hidden", "[abc]{8}", largeRoot]),
+        ["-E", "--no-ignore", "--hidden", "[abc]{8}", largeRoot]),
     ("files_with_matches",
         ["-F", "-l", "--no-ignore", "-uu", "EARLY", largeRoot],
         ["-F", "-l", "-r", "EARLY", largeRoot],
-        ["--scan", "--no-ignore", "--hidden", "-l", "EARLY", largeRoot]),
+        ["--no-ignore", "--hidden", "-l", "EARLY", largeRoot]),
 ];
 
 static void TimeTool(string name, string bin, string sample, string[] argv)
@@ -490,118 +469,6 @@ static async Task<(double Ms, int Files, int Matches)> TimeTiny(string root, str
     return (clock.Elapsed.TotalMilliseconds, outcome.FilesSearched, outcome.Matches.Count);
 }
 
-// An unchanged rebuild: walk with a stat per file, load the old index, write it back.
-static string TimeRebuildParts(string root, string indexDirectory)
-{
-    var walk = double.MaxValue;
-    var write = double.MaxValue;
-    var load = double.MaxValue;
-    var load2 = double.MaxValue;
-    var output = Path.Combine(Path.GetTempPath(), "ngrep-bench-write", "index");
-    try
-    {
-        for (var run = 0; run < 3; run++)
-        {
-            var stats = new WalkStats();
-            var clock = Stopwatch.StartNew();
-            var n = 0;
-            foreach (var file in TreeWalker.Enumerate(root, indexDirectory, stats, IgnorePolicy.All, includeHidden: true))
-            {
-                var info = new FileInfo(file.FullPath);
-                _ = info.Length;
-                _ = info.LastWriteTimeUtc;
-                n++;
-            }
-
-            walk = Math.Min(walk, clock.Elapsed.TotalMilliseconds);
-
-            clock.Restart();
-            var data = IndexStore.TryLoad(indexDirectory);
-            load = Math.Min(load, clock.Elapsed.TotalMilliseconds);
-            if (data == null)
-            {
-                return "missing";
-            }
-
-            clock.Restart();
-            IndexStore.Write(output, data.Manifest, data.Documents, data.Postings);
-            write = Math.Min(write, clock.Elapsed.TotalMilliseconds);
-            _ = n;
-        }
-    }
-    finally
-    {
-        if (Directory.Exists(Path.GetDirectoryName(output)!))
-        {
-            Directory.Delete(Path.GetDirectoryName(output)!, recursive: true);
-        }
-    }
-
-    return $"walk_stat_ms={walk:F1} load_ms={load:F1} write_ms={write:F1}";
-}
-
-// Where a query spends it wins: the document table and the posting lists, measured apart.
-static string TimeIndexParts(string indexDirectory)
-{
-    var documents = Path.Combine(indexDirectory, "documents.ndjson");
-    var one = new HashSet<int> { 1 };
-    var none = new HashSet<int>();
-    var grams = new HashSet<string>(Trigrams.ForQuery("needle9"), StringComparer.Ordinal);
-    var docsOne = double.MaxValue;
-    var docsNone = double.MaxValue;
-    var postings = double.MaxValue;
-    var fullLoad = double.MaxValue;
-    for (var run = 0; run < 5; run++)
-    {
-        var clock = Stopwatch.StartNew();
-        IndexStore.ReadSearchDocuments(documents, one);
-        docsOne = Math.Min(docsOne, clock.Elapsed.TotalMilliseconds);
-
-        clock.Restart();
-        IndexStore.ReadSearchDocuments(documents, none);
-        docsNone = Math.Min(docsNone, clock.Elapsed.TotalMilliseconds);
-
-        clock.Restart();
-        IndexStore.TryLoadForSearch(indexDirectory, grams);
-        postings = Math.Min(postings, clock.Elapsed.TotalMilliseconds);
-
-        clock.Restart();
-        IndexStore.TryLoad(indexDirectory);
-        fullLoad = Math.Min(fullLoad, clock.Elapsed.TotalMilliseconds);
-    }
-
-    var size = new FileInfo(documents).Length;
-    return $"docs_1id_ms={docsOne:F2} docs_none_ms={docsNone:F2} postings_ms={postings:F2} full_load_ms={fullLoad:F2} docs_bytes={size}";
-}
-
-// The index path: trigram postings pick the candidates, so only those files are opened.
-static async Task<(double Ms, int Files, int Matches)> TimeIndexed(string root, string pattern)
-{
-    var query = new SearchQuery
-    {
-        Pattern = pattern,
-        Path = root,
-        MaxDegreeOfParallelism = Environment.ProcessorCount,
-    };
-    await Searcher.Search(query);
-    var best = (Ms: double.MaxValue, Files: 0, Matches: 0);
-    for (var run = 0; run < 5; run++)
-    {
-        var clock = Stopwatch.StartNew();
-        var outcome = await Searcher.Search(query);
-        clock.Stop();
-        if (clock.Elapsed.TotalMilliseconds < best.Ms)
-        {
-            best = (clock.Elapsed.TotalMilliseconds, outcome.FilesSearched, outcome.Matches.Count);
-        }
-    }
-
-    return best;
-}
-
-static void Percent(string name, (double Ms, int Files, int Matches) sample) =>
-    Console.WriteLine($"{name}_ms={sample.Ms:F1} files={sample.Files} matches={sample.Matches}");
-
 // The same files with only open, read, and close: the floor a search over them cannot beat.
 static double TimeReadOnly(string root)
 {
@@ -609,7 +476,7 @@ static double TimeReadOnly(string root)
     for (var run = 0; run < 3; run++)
     {
         var clock = Stopwatch.StartNew();
-        foreach (var file in TreeWalker.Enumerate(root, null, new WalkStats(), IgnorePolicy.All, includeHidden: false))
+        foreach (var file in TreeWalker.Enumerate(root, new WalkStats(), IgnorePolicy.All, includeHidden: false))
         {
             using var bytes = TextFiles.Read(file.FullPath, stop: null, searchBinary: false, CancellationToken.None);
         }
@@ -626,7 +493,7 @@ static double TimeWalk(string root, bool gitignore)
     var stats = new WalkStats();
     var clock = Stopwatch.StartNew();
     var n = 0;
-    foreach (var _ in TreeWalker.Enumerate(root, null, stats, gitignore ? IgnorePolicy.All : IgnorePolicy.None, includeHidden: false))
+    foreach (var _ in TreeWalker.Enumerate(root, stats, gitignore ? IgnorePolicy.All : IgnorePolicy.None, includeHidden: false))
     {
         n++;
     }
@@ -640,14 +507,13 @@ static double TimeWalk(string root, bool gitignore)
 // confirm at all. Policy matches the paired literal_miss case: --no-ignore --hidden.
 static (double WalkMs, double ReadMs, double Read1Ms, int Files, long Bytes) TimePipelineParts(string root)
 {
-    var indexDirectory = IndexPaths.DefaultFor(root);
     var paths = new List<string>();
     var walk = double.MaxValue;
     for (var run = 0; run < 3; run++)
     {
         paths.Clear();
         var clock = Stopwatch.StartNew();
-        foreach (var file in TreeWalker.Enumerate(root, indexDirectory, new WalkStats(), IgnorePolicy.None, includeHidden: true))
+        foreach (var file in TreeWalker.Enumerate(root, new WalkStats(), IgnorePolicy.None, includeHidden: true))
         {
             paths.Add(file.FullPath);
         }
@@ -717,7 +583,6 @@ static SearchQuery TinyQuery(string root, string pattern, bool ignore, bool quie
 {
     Pattern = pattern,
     Path = root,
-    ForceScan = true,
     NoIgnore = !ignore,
     IncludeHidden = false,
     Report = quiet ? ReportMode.Quiet : list ? ReportMode.FilesWithMatches : ReportMode.Matches,

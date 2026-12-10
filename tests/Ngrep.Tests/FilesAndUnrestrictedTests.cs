@@ -1,5 +1,4 @@
 using Ngrep.Cli;
-using Ngrep.Indexing;
 
 namespace Ngrep.Tests;
 
@@ -47,7 +46,6 @@ public class FilesAndUnrestrictedTests
         Assert.Equal("", ignoredFile.Stdout);
         Assert.Equal(["skip.log"], Paths("--files", "-u", tree.File("skip.log")));
 
-        Indexer.Build(tree.Root);
         File.WriteAllText(tree.File("later.txt"), "after index\n");
         var listed = Paths("--files", tree.Root);
         Assert.Contains("later.txt", listed);
@@ -135,11 +133,9 @@ public class FilesAndUnrestrictedTests
         Assert.Contains("at most 3", fourth.Stderr, StringComparison.Ordinal);
         Assert.Equal(ExitCodes.Error, Lines("-u", "-u", "-u", "-u", "NEEDLE", tree.Root).Code);
 
-        Indexer.Build(tree.Root);
         var indexed = Lines("--binary", "NEEDLE", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.Success, indexed.Code);
         Assert.Contains("icon.bin", indexed.Stdout, StringComparison.Ordinal);
-        Assert.Contains("--binary", indexed.Stderr, StringComparison.Ordinal);
         Assert.Equal(ExitCodes.NoMatches, Lines("NEEDLE", tree.Root, "-j", "1").Code);
 
         var literal = Lines("-F", "-j", "1", "--", "-u", tree.Root);

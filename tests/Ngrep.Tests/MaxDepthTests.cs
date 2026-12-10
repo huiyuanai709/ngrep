@@ -92,7 +92,7 @@ public class MaxDepthTests
         Assert.Equal(ExitCodes.Success, file.Code);
         Assert.Equal("top.txt", file.Stdout.Trim());
 
-        Assert.Equal(["mid.txt"], Lines("-d", "1", "hit", tree.Sub, "-l", "--scan", "-j", "1"));
+        Assert.Equal(["mid.txt"], Lines("-d", "1", "hit", tree.Sub, "-l", "-j", "1"));
         Assert.Equal(
             ["a/local.txt", "a/mid.txt", "secret/nope.txt", "skip.txt", "top.txt"],
             Lines("-d", "2", "--no-ignore", "hit", tree.Root, "-l", "-j", "1"));
@@ -113,24 +113,19 @@ public class MaxDepthTests
     }
 
     [Fact]
-    public void Indexed_search_drops_paths_past_the_cap()
+    public void Search_drops_paths_past_the_cap()
     {
         using var tree = new Tree();
-        var indexed = Run("index", tree.Root, "-q");
-        Assert.Equal(ExitCodes.Success, indexed.Code);
 
         var shallow = Run("-d", "1", "hit", tree.Root, "-l", "-j", "1");
         Assert.Equal(ExitCodes.Success, shallow.Code);
         Assert.Equal("top.txt", shallow.Stdout.Trim());
-        Assert.DoesNotContain("scanned", shallow.Stderr, StringComparison.Ordinal);
 
         var mid = Run("--max-depth", "2", "hit", tree.Root, "-l", "-j", "4");
         Assert.Equal(["a/mid.txt", "top.txt"], Split(mid.Stdout));
-        Assert.DoesNotContain("scanned", mid.Stderr, StringComparison.Ordinal);
 
         var nested = Run("-d", "1", "hit", tree.Sub, "-l", "-j", "1");
-        Assert.Equal(["a/mid.txt"], Split(nested.Stdout));
-        Assert.DoesNotContain("scanned", nested.Stderr, StringComparison.Ordinal);
+        Assert.Equal(["mid.txt"], Split(nested.Stdout));
 
         var opened = new ConcurrentBag<string>();
         Searcher.BeforeConfirm = opened.Add;
@@ -149,7 +144,7 @@ public class MaxDepthTests
     private static string[] Walk(string root, int? maxDepth, IgnorePolicy? policy = null, bool includeHidden = false)
     {
         var stats = new WalkStats();
-        return TreeWalker.Enumerate(root, null, stats, policy, includeHidden, maxDepth)
+        return TreeWalker.Enumerate(root, stats, policy, includeHidden, maxDepth)
             .Select(file => file.RelativePath)
             .OrderBy(path => path, StringComparer.Ordinal)
             .ToArray();
@@ -162,7 +157,7 @@ public class MaxDepthTests
         try
         {
             var stats = new WalkStats();
-            _ = TreeWalker.Enumerate(root, null, stats, policy, includeHidden, maxDepth).Count();
+            _ = TreeWalker.Enumerate(root, stats, policy, includeHidden, maxDepth).Count();
             return seen.OrderBy(path => path, StringComparer.Ordinal).ToArray();
         }
         finally

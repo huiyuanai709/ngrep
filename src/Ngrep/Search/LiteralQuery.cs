@@ -1,4 +1,3 @@
-using Ngrep.Indexing;
 using Ngrep.Text;
 
 namespace Ngrep.Search;
@@ -7,9 +6,8 @@ namespace Ngrep.Search;
 /// Required literals for a pattern, in disjunctive normal form: any clause may match,
 /// and every part inside a clause must occur. Extraction is conservative. Unsupported
 /// syntax yields null, and the caller scans every candidate.
-/// A clause can use the trigram index only when one of its parts is at least
-/// <see cref="Trigrams.Length"/> characters. Shorter parts still reject files during
-/// confirmation when they are ASCII, but they cannot drop index documents.
+/// An ASCII piece of at least two characters can reject a file or a line during the
+/// content scan. Shorter pieces and non-ASCII pieces are confirmed on the decoded text.
 /// </summary>
 internal sealed class LiteralQuery
 {
@@ -26,7 +24,6 @@ internal sealed class LiteralQuery
     private LiteralQuery(Clause[] clauses)
     {
         _clauses = clauses;
-        TrigramSafe = clauses.Length > 0 && clauses.All(static clause => clause.HasTrigram);
         HasLinePrefilter = clauses.Length > 0 && clauses.All(static clause => clause.HasSelectiveAscii);
         if (TryOrNeedles(clauses, out var orNeedles))
         {
@@ -68,8 +65,6 @@ internal sealed class LiteralQuery
             _orLengths = null;
         }
     }
-
-    public bool TrigramSafe { get; }
 
     /// <summary>
     /// Every alternative has an ASCII literal of at least two bytes, so a line
@@ -447,81 +442,6 @@ internal sealed class LiteralQuery
         return all.Count == 0 ? null : new LiteralQuery(all.ToArray());
     }
 
-    public bool TryCollectGrams(HashSet<string> grams)
-    {
-        if (!TrigramSafe)
-        {
-            return false;
-        }
-
-        foreach (var clause in _clauses)
-        {
-            foreach (var part in clause.Parts)
-            {
-                if (part.Length < Trigrams.Length)
-                {
-                    continue;
-                }
-
-                foreach (var gram in Trigrams.ForQuery(part))
-                {
-                    grams.Add(gram);
-                }
-            }
-        }
-
-        return grams.Count > 0;
-    }
-
-    public bool TrySelect(Dictionary<string, List<int>> postings, out HashSet<int> ids)
-    {
-        ids = [];
-        if (!TrigramSafe)
-        {
-            return false;
-        }
-
-        foreach (var clause in _clauses)
-        {
-            List<int>? acc = null;
-            foreach (var part in clause.Parts)
-            {
-                if (part.Length < Trigrams.Length)
-                {
-                    continue;
-                }
-
-                var hit = Intersect(postings, Trigrams.ForQuery(part));
-                if (acc == null)
-                {
-                    acc = hit;
-                }
-                else
-                {
-                    acc = IntersectSorted(acc, hit);
-                }
-
-                if (acc.Count == 0)
-                {
-                    break;
-                }
-            }
-
-            if (acc == null)
-            {
-                ids = [];
-                return false;
-            }
-
-            foreach (var id in acc)
-            {
-                ids.Add(id);
-            }
-        }
-
-        return true;
-    }
-
     /// <summary>
     /// True when the bytes cannot satisfy any clause. Non-ASCII parts are not rejected here.
     /// ASCII parts are a SIMD candidate scan; a hit still means the file must be decoded.
@@ -714,40 +634,6 @@ internal sealed class LiteralQuery
         public static ByteClause AlwaysHit { get; } = new(true, []);
     }
 
-    private static List<int> Intersect(Dictionary<string, List<int>> postings, List<string> grams)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var ordered = new List<List<int>>(grams.Count);
-        foreach (var gram in grams)
-        {
-            if (!seen.Add(gram))
-            {
-                continue;
-            }
-
-            if (!postings.TryGetValue(gram, out var list) || list.Count == 0)
-            {
-                return [];
-            }
-
-            ordered.Add(list);
-        }
-
-        // Rarest list first so a selective gram does not hash every document id.
-        ordered.Sort(static (left, right) => left.Count.CompareTo(right.Count));
-        List<int>? acc = null;
-        foreach (var list in ordered)
-        {
-            acc = acc == null ? list : IntersectSorted(acc, list);
-            if (acc.Count == 0)
-            {
-                return acc;
-            }
-        }
-
-        return acc ?? [];
-    }
-
     private static Clause[]? Extract(string pattern)
     {
         var parser = new Parser(pattern);
@@ -840,22 +726,6 @@ internal sealed class LiteralQuery
 
         /// <summary>Exact text the match ends with, when the next literal can be glued on. Null when a gap or any-char sits at the end.</summary>
         public string? Suffix { get; }
-
-        public bool HasTrigram
-        {
-            get
-            {
-                foreach (var part in Parts)
-                {
-                    if (part.Length >= Trigrams.Length)
-                    {
-                        return true;
-                    }
-                }
-
-                return false;
-            }
-        }
 
         /// <summary>An ASCII piece of at least two characters can reject a line on its own.</summary>
         public bool HasSelectiveAscii

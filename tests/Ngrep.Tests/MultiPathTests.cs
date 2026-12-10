@@ -120,42 +120,36 @@ public class MultiPathTests
             var forced = Run("--no-ignore", "needle", "src", "tests", "--format", "ndjson", "-j", "1");
             Assert.Equal(ExitCodes.Success, forced.Code);
             Assert.Equal(["src/keep.txt", "src/skip.log", "tests/skip.log"], Paths(forced.Stdout));
-            Assert.Contains("scanned content", forced.Stderr, StringComparison.Ordinal);
-            Assert.Equal(1, CountLines(forced.Stderr, "scanned content"));
         }
     }
 
     [Fact]
-    public void Each_root_uses_its_own_index()
+    public void Each_root_is_scanned()
     {
         using var tree = Temp();
         File.WriteAllText(tree.File("src/hit.txt"), "needle-src\n");
         File.WriteAllText(tree.File("tests/hit.txt"), "needle-tests\n");
-        Assert.Equal(ExitCodes.Success, Run("index", tree.File("src"), "-q").Code);
 
         using (Cwd(tree.Root))
         {
             var run = Run("needle", "src", "tests", "--format", "ndjson", "-j", "1");
             Assert.Equal(ExitCodes.Success, run.Code);
             Assert.Equal(["src/hit.txt", "tests/hit.txt"], Paths(run.Stdout));
-            Assert.Equal(1, CountLines(run.Stderr, "no index found"));
         }
     }
 
     [Fact]
-    public void A_parent_index_covers_each_subdirectory()
+    public void Each_subdirectory_root_is_scanned()
     {
         using var tree = Temp();
         File.WriteAllText(tree.File("src/hit.txt"), "needle\n");
         File.WriteAllText(tree.File("tests/hit.txt"), "needle\n");
-        Assert.Equal(ExitCodes.Success, Run("index", tree.Root, "-q").Code);
 
         using (Cwd(tree.Root))
         {
             var run = Run("needle", "src", "tests", "--format", "ndjson", "-j", "1");
             Assert.Equal(ExitCodes.Success, run.Code);
             Assert.Equal(["src/hit.txt", "tests/hit.txt"], Paths(run.Stdout));
-            Assert.DoesNotContain("scanned", run.Stderr, StringComparison.Ordinal);
         }
     }
 

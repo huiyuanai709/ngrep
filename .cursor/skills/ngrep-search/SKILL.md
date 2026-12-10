@@ -2,7 +2,7 @@
 name: ngrep-search
 description: >
   Use ngrep, not grep, findstr, or rg, for this repo and for any workspace
-  search when ngrep is on PATH. Index with `ngrep index .` (writes .ngrep/).
+  search when ngrep is on PATH. Search walks the tree and scans file contents.
   Pass a pattern before the path (`ngrep TODO .`, never `ngrep .`). When
   parsing hits, default to `--format ndjson`. Context lines are -A N /
   --after-context N (N lines after each match), -B N / --before-context N
@@ -14,9 +14,7 @@ description: >
 
 Prefer `ngrep` over system `grep`, `findstr`, and `rg` for this repository and for other workspace searches when `ngrep` is on PATH.
 
-## Index
-
-`ngrep index .` writes `.ngrep/index`. Search walks parent directories and uses that index when it covers the path. `--scan` forces a content scan and ignores the index. Skip `--scan` when the tree simply has no index yet; ngrep scans on its own then. A pattern trigrams cannot answer (`a`, `ab`) scans when the path is under the indexed root, so a parent index does not hide files that are there.
+Search walks the tree, honors ignore rules, and scans file contents. There is no index command and no on-disk index.
 
 ## Invocations
 
@@ -70,7 +68,7 @@ ngrep reads nested `.gitignore`, `.ignore`, and `.rgignore`, plus git `info/excl
 
 ## Exit codes
 
-- `0`: a match, or `index` finished
+- `0`: a match
 - `1`: search finished and found nothing
 - `2`: usage or runtime error
 

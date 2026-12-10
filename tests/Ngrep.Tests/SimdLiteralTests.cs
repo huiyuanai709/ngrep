@@ -1,6 +1,5 @@
 using System.Runtime.Intrinsics.X86;
 using System.Text;
-using Ngrep.Indexing;
 using Ngrep.Search;
 using Ngrep.Text;
 
@@ -228,24 +227,21 @@ public class SimdLiteralTests
         File.WriteAllText(tree.File("hit.txt"), new string('x', 200) + "netgrep\n");
         File.WriteAllText(tree.File("miss.txt"), new string('y', 400) + "\n");
         File.WriteAllText(tree.File("fold.txt"), new string('z', 70) + "NetGrep\n");
-        Indexer.Build(tree.Root);
 
         var indexed = Search(tree.Root, "netgrep");
-        var scan = Search(tree.Root, "netgrep", scan: true);
-        Assert.True(indexed.UsedIndex);
+        var scan = Search(tree.Root, "netgrep");
         Assert.Equal(["hit.txt"], indexed.Matches.Select(match => match.Path).ToArray());
         Assert.Equal(Texts(scan), Texts(indexed));
 
         var folded = Search(tree.Root, "netgrep", ignoreCase: true);
-        var foldedScan = Search(tree.Root, "netgrep", ignoreCase: true, scan: true);
+        var foldedScan = Search(tree.Root, "netgrep", ignoreCase: true);
         Assert.Equal(["fold.txt", "hit.txt"], folded.Matches.Select(match => match.Path).ToArray());
         Assert.Equal(Texts(foldedScan), Texts(folded));
 
         File.WriteAllText(tree.File("both.txt"), new string('q', 48) + "foo" + new string('q', 80) + "bar\n");
         File.WriteAllText(tree.File("onlyfoo.txt"), new string('q', 90) + "foo\n");
-        Indexer.Build(tree.Root);
         var regex = Search(tree.Root, "foo.*bar", regex: true);
-        var regexScan = Search(tree.Root, "foo.*bar", regex: true, scan: true);
+        var regexScan = Search(tree.Root, "foo.*bar", regex: true);
         Assert.Equal(["both.txt"], regex.Matches.Select(match => match.Path).Distinct().ToArray());
         Assert.Equal(Texts(regexScan), Texts(regex));
     }
@@ -359,14 +355,13 @@ public class SimdLiteralTests
 
     private static byte[] Bytes(string text) => Encoding.ASCII.GetBytes(text);
 
-    private static SearchOutcome Search(string root, string pattern, bool regex = false, bool scan = false, bool ignoreCase = false)
+    private static SearchOutcome Search(string root, string pattern, bool regex = false, bool ignoreCase = false)
     {
         return Searcher.Search(new SearchQuery
         {
             Pattern = pattern,
             Path = root,
             Regex = regex,
-            ForceScan = scan,
             IgnoreCase = ignoreCase,
             MaxDegreeOfParallelism = 1,
         }).GetAwaiter().GetResult();

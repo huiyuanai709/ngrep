@@ -58,13 +58,6 @@ internal sealed class MatchPlan
 
     public IgnorePolicy Ignore { get; init; } = IgnorePolicy.All;
 
-    /// <summary>
-    /// True when every ignore source is on, so an index built with those rules still matches the walk.
-    /// <c>--no-ignore</c> and <c>--no-ignore-vcs</c> are false and force a content scan.
-    /// <c>--ignore-file</c> does not: those rules only remove files the index already has, and search filters them.
-    /// </summary>
-    public bool ApplyGitIgnore => Ignore.Vcs && Ignore.Custom;
-
     public bool WantsContext => Before > 0 || After > 0;
 
     public bool CollectAll { get; init; }
@@ -119,8 +112,6 @@ internal sealed class MatchPlan
 
     /// <summary>Regex matches may include a newline. Set by <c>-U</c> or <c>--multiline-dotall</c>.</summary>
     public bool CrossesLines => Multiline || MultilineDotAll;
-
-    public bool CanUseTrigrams => !Invert && Literals is { TrigramSafe: true };
 
     /// <summary>Regex literals are confirmed per line. Absolute anchors and cross-line matches stay on the full string.</summary>
     public bool UseLinePrefilter { get; init; }

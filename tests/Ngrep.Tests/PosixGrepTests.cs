@@ -1,5 +1,4 @@
 using Ngrep.Cli;
-using Ngrep.Indexing;
 using Ngrep.Search;
 
 namespace Ngrep.Tests;
@@ -414,7 +413,6 @@ public class PosixGrepTests
     {
         using var tree = Temp();
         File.WriteAllText(tree.File("a.txt"), "netgrep\nnetgrep extra\n");
-        Indexer.Build(tree.Root);
 
         var outcome = Searcher.Search(new SearchQuery
         {
@@ -424,7 +422,6 @@ public class PosixGrepTests
             LineRegexp = true,
             MaxDegreeOfParallelism = 1,
         }).GetAwaiter().GetResult();
-        Assert.True(outcome.UsedTrigramPrefilter);
         var hit = Assert.Single(outcome.Matches);
         Assert.Equal("a.txt", hit.Path);
         Assert.Equal(1, hit.Line);
