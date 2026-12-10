@@ -17,7 +17,6 @@ public class SearchUxTests
             File.WriteAllText(tree.File($"dir/f{i:00}.txt"), $"head line\nnetgrep {i}\ntail line\n");
         }
 
-        Indexing.Indexer.Build(tree.Root);
         var sequential = Searcher.Search(new SearchQuery
         {
             Pattern = "netgrep",
@@ -34,7 +33,6 @@ public class SearchUxTests
         {
             Pattern = "netgrep",
             Path = tree.Root,
-            ForceScan = true,
             MaxDegreeOfParallelism = 4,
         }).GetAwaiter().GetResult();
 
@@ -42,11 +40,7 @@ public class SearchUxTests
         Assert.Equal(1, sequential.Workers);
         Assert.Equal("parallel", parallel.Confirmation);
         Assert.Equal(4, parallel.Workers);
-        Assert.True(parallel.UsedIndex);
-        Assert.True(sequential.UsedTrigramPrefilter);
         Assert.Equal("parallel", scan.Confirmation);
-        Assert.False(scan.UsedIndex);
-        Assert.False(scan.UsedTrigramPrefilter);
         Assert.Equal(12, sequential.Matches.Count);
         Assert.Equal(sequential.Matches, parallel.Matches);
         Assert.Equal(sequential.Matches.Select(m => (m.Path, m.Line, m.Column, m.Text)).ToArray(),
@@ -74,7 +68,6 @@ public class SearchUxTests
                 Pattern = pattern,
                 Path = tree.Root,
                 Regex = regex,
-                ForceScan = true,
                 NoIgnore = true,
                 IncludeHidden = true,
                 Report = list ? ReportMode.FilesWithMatches : ReportMode.Matches,
@@ -94,7 +87,7 @@ public class SearchUxTests
         Same("NEEDLE", regex: false, list: true);
 
         using var capture = new Capture();
-        Assert.Equal(ExitCodes.Success, NgrepCli.Run(["--scan", "--no-ignore", "--hidden", "-E", "NEEDLE[0-9]", tree.Root, "-j", "2"]).GetAwaiter().GetResult());
+        Assert.Equal(ExitCodes.Success, NgrepCli.Run(["--no-ignore", "--hidden", "-E", "NEEDLE[0-9]", tree.Root, "-j", "2"]).GetAwaiter().GetResult());
         Assert.Contains("NEEDLE9", capture.Stdout, StringComparison.Ordinal);
     }
 
@@ -135,7 +128,7 @@ public class SearchUxTests
     }
 
     [Fact]
-    public void Default_command_searches_with_and_without_an_index()
+    public void Default_command_scans_file_contents()
     {
         using var tree = Temp();
         File.WriteAllText(tree.File("src/App.cs"), "alpha\nbeta netgrep gamma\n");
@@ -144,7 +137,6 @@ public class SearchUxTests
         using var capture = new Capture();
         var scanned = NgrepCli.Run(["netgrep", tree.Root, "--format", "ndjson", "-j", "1"]).GetAwaiter().GetResult();
         Assert.Equal(ExitCodes.Success, scanned);
-        Assert.Contains("no index found", capture.Stderr, StringComparison.Ordinal);
         using (var doc = JsonDocument.Parse(capture.Stdout.Trim()))
         {
             Assert.Equal("src/App.cs", doc.RootElement.GetProperty("path").GetString());
@@ -152,8 +144,6 @@ public class SearchUxTests
             Assert.False(doc.RootElement.TryGetProperty("before", out _));
         }
 
-        capture.Clear();
-        Assert.Equal(ExitCodes.Success, NgrepCli.Run(["index", tree.Root, "--format", "json"]).GetAwaiter().GetResult());
         capture.Clear();
         var indexed = NgrepCli.Run(["netgrep", tree.Root, "--format", "ndjson", "-j", "1"]).GetAwaiter().GetResult();
         Assert.Equal(ExitCodes.Success, indexed);
@@ -331,9 +321,10 @@ public class SearchUxTests
     {
         using var capture = new Capture();
         Assert.Equal(ExitCodes.Success, NgrepCli.Run(["--help"]).GetAwaiter().GetResult());
-        Assert.Contains("index", capture.Stdout, StringComparison.Ordinal);
         Assert.Contains("search", capture.Stdout, StringComparison.Ordinal);
-        Assert.Contains("watch", capture.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("--index", capture.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("--scan", capture.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("watch", capture.Stdout, StringComparison.Ordinal);
         Assert.Contains("--no-config", capture.Stdout, StringComparison.Ordinal);
 
         capture.Clear();

@@ -1,6 +1,5 @@
 using Ngrep.Cli;
 using Ngrep.Ignore;
-using Ngrep.Indexing;
 using Ngrep.Search;
 
 namespace Ngrep.Tests;
@@ -79,7 +78,6 @@ public class FollowSymlinkTests
     public void Follow_flag_scans_when_an_index_omits_links()
     {
         using var tree = MakeTree();
-        Indexer.Build(tree.Root);
         var indexed = Searcher.Search(new SearchQuery
         {
             Pattern = "NEEDLE",
@@ -94,11 +92,8 @@ public class FollowSymlinkTests
             MaxDegreeOfParallelism = 1,
         }).GetAwaiter().GetResult();
 
-        Assert.True(indexed.UsedIndex);
         Assert.DoesNotContain(indexed.Matches, match => match.Path == "link.txt");
-        Assert.False(followed.UsedIndex);
         Assert.Contains(followed.Matches, match => match.Path == "link.txt" && match.Text == "NEEDLE");
-        Assert.Contains("scanned content (--follow)", followed.Note, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -127,7 +122,6 @@ public class FollowSymlinkTests
                 "sub/d.txt",
             ],
             Lines(capture.Stdout));
-        Assert.Contains("scanned content (--follow)", capture.Stderr, StringComparison.Ordinal);
 
         capture.Clear();
         Assert.Equal(ExitCodes.Success, NgrepCli.Run(["--follow", "-l", "NEEDLE", tree.Root, "-j", "4"]).GetAwaiter().GetResult());
@@ -152,7 +146,7 @@ public class FollowSymlinkTests
     private static string[] Relatives(string root, bool follow)
     {
         var stats = new WalkStats();
-        return TreeWalker.Enumerate(root, null, stats, includeHidden: false, followSymlinks: follow)
+        return TreeWalker.Enumerate(root, stats, includeHidden: false, followSymlinks: follow)
             .Select(file => file.RelativePath)
             .OrderBy(path => path, StringComparer.Ordinal)
             .ToArray();
@@ -164,7 +158,6 @@ public class FollowSymlinkTests
         {
             Pattern = "NEEDLE",
             Path = root,
-            ForceScan = true,
             FollowSymlinks = follow,
             Report = ReportMode.FilesWithMatches,
             MaxDegreeOfParallelism = workers,

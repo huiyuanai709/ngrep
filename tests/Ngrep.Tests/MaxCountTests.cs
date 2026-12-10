@@ -1,5 +1,4 @@
 using Ngrep.Cli;
-using Ngrep.Indexing;
 using Ngrep.Search;
 
 namespace Ngrep.Tests;
@@ -13,11 +12,10 @@ public class MaxCountTests
         File.WriteAllText(tree.File("a.txt"), "alpha\nnope\nalpha\n");
         File.WriteAllText(tree.File("b.txt"), "alpha alpha\nalpha\n");
 
-        var scan = Run("-F", "-m", "1", "alpha", tree.Root, "--scan", "-j", "1");
+        var scan = Run("-F", "-m", "1", "alpha", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.Success, scan.Code);
         Assert.Equal("a.txt:1:1:alpha\nb.txt:1:1:alpha alpha", scan.Stdout.Trim());
 
-        Indexer.Build(tree.Root);
         var indexed = Run("-F", "--max-count", "1", "alpha", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.Success, indexed.Code);
         Assert.Equal(scan.Stdout, indexed.Stdout);
@@ -30,11 +28,11 @@ public class MaxCountTests
         using var tree = Temp();
         File.WriteAllText(tree.File("t.txt"), "a\naa\nb\naaa\n");
 
-        var regex = Run("-m", "2", "a+", tree.Root, "--scan", "-j", "1");
+        var regex = Run("-m", "2", "a+", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.Success, regex.Code);
         Assert.Equal("t.txt:1:1:a\nt.txt:2:1:aa", regex.Stdout.Trim());
 
-        var literal = Run("-F", "-m", "1", "aa", tree.Root, "--scan", "-j", "1");
+        var literal = Run("-F", "-m", "1", "aa", tree.Root, "-j", "1");
         Assert.Equal("t.txt:2:1:aa", literal.Stdout.Trim());
     }
 
@@ -45,11 +43,11 @@ public class MaxCountTests
         File.WriteAllText(tree.File("a.txt"), "alpha\nalpha\nalpha\n");
         File.WriteAllText(tree.File("b.txt"), "nope\n");
 
-        var count = Run("-F", "-c", "-m", "1", "alpha", tree.Root, "--scan", "-j", "1");
+        var count = Run("-F", "-c", "-m", "1", "alpha", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.Success, count.Code);
         Assert.Equal("a.txt:1", count.Stdout.Trim());
 
-        var none = Run("-F", "-m", "0", "alpha", tree.Root, "--scan", "-j", "1");
+        var none = Run("-F", "-m", "0", "alpha", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.NoMatches, none.Code);
         Assert.Equal("", none.Stdout.Trim());
 
@@ -62,7 +60,6 @@ public class MaxCountTests
                 Pattern = "alpha",
                 Path = tree.Root,
                 MaxCount = 0,
-                ForceScan = true,
                 MaxDegreeOfParallelism = 1,
             }).GetAwaiter().GetResult();
             Assert.Empty(seen);
@@ -84,7 +81,7 @@ public class MaxCountTests
         using var tree = Temp();
         File.WriteAllText(tree.File("a.txt"), "alpha\nalpha\ntail\n");
 
-        var run = Run("-F", "-m", "1", "-A", "1", "alpha", tree.Root, "--scan", "-j", "1");
+        var run = Run("-F", "-m", "1", "-A", "1", "alpha", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.Success, run.Code);
         Assert.Equal("a.txt:1:1:alpha\na.txt-2-alpha", run.Stdout.Trim());
         Assert.DoesNotContain("a.txt:2:", run.Stdout, StringComparison.Ordinal);
@@ -96,7 +93,7 @@ public class MaxCountTests
         using var tree = Temp();
         File.WriteAllText(tree.File("a.txt"), "foo\nbar\nfoo\nbar\n");
 
-        var run = Run("--multiline", "--multiline-dotall", "-m", "1", "foo.bar", tree.Root, "--scan", "--format", "ndjson", "-j", "1");
+        var run = Run("--multiline", "--multiline-dotall", "-m", "1", "foo.bar", tree.Root, "--format", "ndjson", "-j", "1");
         Assert.Equal(ExitCodes.Success, run.Code);
         var lines = run.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Assert.Single(lines);
@@ -111,22 +108,22 @@ public class MaxCountTests
         File.WriteAllText(tree.File("wide.txt"), "alpha\nalphabeta\nalpha\n");
         File.WriteAllText(tree.File("miss.txt"), "nope\n");
 
-        var inverted = Run("-F", "-v", "-m", "1", "alpha", tree.Root, "--scan", "-j", "1", "-g", "a.txt");
+        var inverted = Run("-F", "-v", "-m", "1", "alpha", tree.Root, "-j", "1", "-g", "a.txt");
         Assert.Equal(ExitCodes.Success, inverted.Code);
         Assert.Equal("a.txt:2:1:beta", inverted.Stdout.Trim());
 
-        var word = Run("-F", "-w", "-m", "1", "alpha", tree.Root, "--scan", "-j", "1", "-g", "wide.txt");
+        var word = Run("-F", "-w", "-m", "1", "alpha", tree.Root, "-j", "1", "-g", "wide.txt");
         Assert.Equal("wide.txt:1:1:alpha", word.Stdout.Trim());
 
-        var without = Run("-F", "--files-without-match", "-m", "1", "alpha", tree.Root, "--scan", "-j", "1");
+        var without = Run("-F", "--files-without-match", "-m", "1", "alpha", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.Success, without.Code);
         Assert.Equal("miss.txt", without.Stdout.Trim());
 
-        var quietZero = Run("-F", "--files-without-match", "-m", "0", "alpha", tree.Root, "--scan", "-j", "1");
+        var quietZero = Run("-F", "--files-without-match", "-m", "0", "alpha", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.NoMatches, quietZero.Code);
         Assert.Equal("", quietZero.Stdout.Trim());
 
-        var listed = Run("-F", "-l", "-m", "2", "alpha", tree.Root, "--scan", "-j", "1");
+        var listed = Run("-F", "-l", "-m", "2", "alpha", tree.Root, "-j", "1");
         Assert.Equal("a.txt\nwide.txt", listed.Stdout.Trim());
     }
 
@@ -136,11 +133,11 @@ public class MaxCountTests
         using var tree = Temp();
         File.WriteAllText(tree.File("a.txt"), "alpha\nalpha\nalpha\n");
 
-        var attached = Run("-Fm1", "alpha", tree.Root, "--scan", "-j", "1");
+        var attached = Run("-Fm1", "alpha", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.Success, attached.Code);
         Assert.Equal("a.txt:1:1:alpha", attached.Stdout.Trim());
 
-        var last = Run("-m", "1", "--max-count", "2", "-F", "alpha", tree.Root, "--scan", "-j", "1");
+        var last = Run("-m", "1", "--max-count", "2", "-F", "alpha", tree.Root, "-j", "1");
         Assert.Equal("a.txt:1:1:alpha\na.txt:2:1:alpha", last.Stdout.Trim());
 
         var negative = Run("-m", "-1", "-F", "alpha", tree.Root);
@@ -157,7 +154,7 @@ public class MaxCountTests
         File.WriteAllText(tree.File("a.txt"), "alpha alpha\nnope\nalpha\n");
         File.WriteAllText(tree.File("b.txt"), "alpha\nalpha\n");
 
-        var run = Run("-F", "-m", "1", "--stats", "alpha", tree.Root, "--scan", "-j", "1");
+        var run = Run("-F", "-m", "1", "--stats", "alpha", tree.Root, "-j", "1");
         Assert.Equal(ExitCodes.Success, run.Code);
         Assert.Contains("lines matched: 2", run.Stderr, StringComparison.Ordinal);
         Assert.Contains("matches: 3", run.Stderr, StringComparison.Ordinal);

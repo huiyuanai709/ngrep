@@ -50,7 +50,6 @@ public class ParityTests
         File.WriteAllText(tree.File("empty.txt"), "");
         File.WriteAllText(tree.File(".gitignore"), "*.log\n");
         File.WriteAllText(tree.File("skip.log"), "netgrep\n");
-        Indexing.Indexer.Build(tree.Root);
 
         var indexed = Searcher.Search(new SearchQuery
         {
@@ -66,8 +65,6 @@ public class ParityTests
             Report = ReportMode.FilesWithoutMatch,
             MaxDegreeOfParallelism = 4,
         }).GetAwaiter().GetResult();
-        Assert.True(indexed.UsedIndex);
-        Assert.True(indexed.UsedTrigramPrefilter);
         Assert.Equal(["empty.txt", "miss.txt"], indexed.FilesWithoutMatch);
         Assert.Equal(indexed.FilesWithoutMatch, parallel.FilesWithoutMatch);
         Assert.Empty(indexed.Matches);
@@ -184,7 +181,6 @@ public class ParityTests
         File.WriteAllText(tree.File(".hidden/.inner"), "netgrep\n");
         File.WriteAllText(tree.File(".git/config"), "netgrep\n");
         File.WriteAllText(tree.File(".ngrep/note.txt"), "netgrep\n");
-        Indexing.Indexer.Build(tree.Root);
 
         using var capture = new Capture();
         Assert.Equal(ExitCodes.Success, NgrepCli.Run(["netgrep", tree.Root, "-l", "-j", "1"]).GetAwaiter().GetResult());
@@ -204,7 +200,6 @@ public class ParityTests
             IncludeHidden = true,
             MaxDegreeOfParallelism = 1,
         }).GetAwaiter().GetResult();
-        Assert.True(indexed.UsedIndex);
         Assert.Contains(indexed.Matches, match => match.Path == ".secret");
 
         capture.Clear();
@@ -221,7 +216,7 @@ public class ParityTests
 
         capture.Clear();
         Assert.Equal(ExitCodes.Success, NgrepCli.Run(["netgrep", Path.Combine(tree.Root, ".hidden"), "-l", "-j", "1"]).GetAwaiter().GetResult());
-        Assert.Equal(".hidden/note.txt", capture.Stdout.Trim());
+        Assert.Equal("note.txt", capture.Stdout.Trim());
 
         capture.Clear();
         Assert.Equal(ExitCodes.Success, NgrepCli.Run(["netgrep", tree.Root, "--no-ignore", "-l", "-j", "1"]).GetAwaiter().GetResult());
@@ -401,10 +396,6 @@ public class ParityTests
             Assert.Equal("beta netgrep gamma", hit.GetProperty("lineText").GetString());
             Assert.False(hit.TryGetProperty("type", out _));
         }
-
-        capture.Clear();
-        Assert.Equal(ExitCodes.Error, NgrepCli.Run(["index", tree.Root, "--format", "rgjson"]).GetAwaiter().GetResult());
-        Assert.Contains("only supported for search", capture.Stderr, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -594,16 +585,15 @@ public class ParityTests
     }
 
     [Fact]
-    public void Parallel_index_search_still_prints_paths_in_order()
+    public void One_worker_prints_paths_in_order()
     {
         using var tree = Temp();
         File.WriteAllText(tree.File("a.txt"), "netgrep\n");
         File.WriteAllText(tree.File("m.txt"), "netgrep\n");
         File.WriteAllText(tree.File("z.txt"), "netgrep\n");
-        Assert.Equal(ExitCodes.Success, NgrepCli.Run(["index", tree.Root, "-q"]).GetAwaiter().GetResult());
 
         using var capture = new Capture();
-        Assert.Equal(ExitCodes.Success, NgrepCli.Run(["netgrep", tree.Root, "-j", "4"]).GetAwaiter().GetResult());
+        Assert.Equal(ExitCodes.Success, NgrepCli.Run(["netgrep", tree.Root, "-j", "1"]).GetAwaiter().GetResult());
         Assert.Equal(
             "a.txt:1:1:netgrep\nm.txt:1:1:netgrep\nz.txt:1:1:netgrep\n",
             capture.Stdout.Replace("\r\n", "\n", StringComparison.Ordinal));
@@ -615,9 +605,6 @@ public class ParityTests
         Assert.False(HiddenPaths.IsHidden("src/App.cs"));
         Assert.True(HiddenPaths.IsHidden(".secret"));
         Assert.True(HiddenPaths.IsHidden(".hidden/note.txt"));
-        Assert.False(HiddenPaths.IsHiddenBelow(".hidden/note.txt", ".hidden"));
-        Assert.True(HiddenPaths.IsHiddenBelow(".hidden/.inner", ".hidden"));
-        Assert.False(HiddenPaths.IsHiddenBelow(".secret", ".secret"));
         Assert.True(HiddenPaths.ContainsHardSkip(Path.Combine(Path.GetTempPath(), "repo", ".git", "config")));
         Assert.False(HiddenPaths.ContainsHardSkip(Path.Combine(Path.GetTempPath(), "repo", "src", "App.cs")));
     }

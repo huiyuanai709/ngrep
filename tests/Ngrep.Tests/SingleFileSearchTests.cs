@@ -25,7 +25,7 @@ public class SingleFileSearchTests
         TreeWalker.BeforeCollect = listed.Add;
         try
         {
-            var run = Run("--scan", "needle", tree.File("target.txt"));
+            var run = Run("needle", tree.File("target.txt"));
             Assert.Equal(ExitCodes.Success, run.Code);
             Assert.Contains("needle", run.Stdout, StringComparison.Ordinal);
         }
@@ -46,8 +46,8 @@ public class SingleFileSearchTests
         File.WriteAllText(tree.File("secret.txt"), "needle\n");
         File.WriteAllText(tree.File("ok.txt"), "needle\n");
 
-        Assert.Equal(ExitCodes.NoMatches, Run("--scan", "needle", tree.File("secret.txt")).Code);
-        Assert.Equal(ExitCodes.Success, Run("--scan", "needle", tree.File("ok.txt")).Code);
+        Assert.Equal(ExitCodes.NoMatches, Run("needle", tree.File("secret.txt")).Code);
+        Assert.Equal(ExitCodes.Success, Run("needle", tree.File("ok.txt")).Code);
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public class SingleFileSearchTests
         File.WriteAllText(tree.File(".gitignore"), "secret.txt\n");
         File.WriteAllText(tree.File("secret.txt"), "needle\n");
 
-        Assert.Equal(ExitCodes.Success, Run("--scan", "--no-ignore", "needle", tree.File("secret.txt")).Code);
+        Assert.Equal(ExitCodes.Success, Run("--no-ignore", "needle", tree.File("secret.txt")).Code);
     }
 
     private static RunResult Run(params string[] args)

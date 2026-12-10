@@ -45,16 +45,6 @@ internal static partial class MachineOutput
 
         public void File(SearchBatch batch)
         {
-            if (batch.PrefilterMiss)
-            {
-                if (_presentation.Report == ReportMode.FilesWithoutMatch)
-                {
-                    Without(batch.Path);
-                }
-
-                return;
-            }
-
             if (!batch.Examined)
             {
                 return;

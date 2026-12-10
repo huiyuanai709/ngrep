@@ -177,7 +177,6 @@ public class RegexEngineTests
         {
             Pattern = "EARLY",
             Path = tree.Root,
-            ForceScan = true,
             NoIgnore = true,
             Report = ReportMode.FilesWithMatches,
             MaxDegreeOfParallelism = 1,
@@ -190,7 +189,6 @@ public class RegexEngineTests
         {
             Pattern = "TAILNEEDLE",
             Path = tree.Root,
-            ForceScan = true,
             NoIgnore = true,
             MaxDegreeOfParallelism = 1,
         }).GetAwaiter().GetResult();
@@ -202,7 +200,6 @@ public class RegexEngineTests
             Pattern = "TAILNEEDLE|EARLY",
             Path = tree.Root,
             Regex = true,
-            ForceScan = true,
             NoIgnore = true,
             MaxDegreeOfParallelism = 1,
         }).GetAwaiter().GetResult();
@@ -225,22 +222,22 @@ public class RegexEngineTests
     [Fact]
     public void Pike_programs_narrow_to_candidate_lines_first()
     {
-        var pike = MatchPlan.Create(new SearchQuery { Pattern = @"\bhandle\s+\w+", Path = ".", Regex = true, ForceScan = true });
+        var pike = MatchPlan.Create(new SearchQuery { Pattern = @"\bhandle\s+\w+", Path = ".", Regex = true });
         Assert.True(pike.UseLinePrefilter);
         Assert.True(pike.BytePrefilterFirst);
 
         // A DFA filter in front of the VM must not turn that routing off.
-        var filtered = MatchPlan.Create(new SearchQuery { Pattern = "(alpha|beta)+.*token", Path = ".", Regex = true, ForceScan = true });
+        var filtered = MatchPlan.Create(new SearchQuery { Pattern = "(alpha|beta)+.*token", Path = ".", Regex = true });
         Assert.IsType<DfaProgram>(Assert.Single(filtered.BytePrograms!));
         Assert.True(filtered.UseLinePrefilter);
         Assert.True(filtered.BytePrefilterFirst);
 
         // A literal prefix already scans fast, so it keeps the byte program.
-        var sequence = MatchPlan.Create(new SearchQuery { Pattern = "NEEDLE[0-9]", Path = ".", Regex = true, ForceScan = true });
+        var sequence = MatchPlan.Create(new SearchQuery { Pattern = "NEEDLE[0-9]", Path = ".", Regex = true });
         Assert.False(sequence.BytePrefilterFirst);
 
         // No required literal means there is no line prefilter to prefer.
-        var literalless = MatchPlan.Create(new SearchQuery { Pattern = @"\w\w\w", Path = ".", Regex = true, ForceScan = true });
+        var literalless = MatchPlan.Create(new SearchQuery { Pattern = @"\w\w\w", Path = ".", Regex = true });
         Assert.False(literalless.UseLinePrefilter);
         Assert.False(literalless.BytePrefilterFirst);
     }
@@ -400,7 +397,6 @@ public class RegexEngineTests
             Pattern = pattern,
             Path = root,
             Regex = true,
-            ForceScan = true,
             NoIgnore = true,
             WordRegexp = word,
             MaxCount = maxCount,
