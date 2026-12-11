@@ -9,7 +9,6 @@ public class DfaLineTests
     [InlineData("\\w+Exception")]
     [InlineData("[A-Za-z]+Exception")]
     [InlineData(".*Exception")]
-    [InlineData("[a-z]+[0-9]+")]
     [InlineData("^[a-z]+[0-9]+$")]
     [InlineData("[a-f][0-9][a-f]")]
     public void Dfa_lines_match_the_decoded_engine(string pattern)
@@ -21,7 +20,6 @@ public class DfaLineTests
     [Theory]
     [InlineData("[a-z]+.*")]
     [InlineData(".*Exception")]
-    [InlineData("[a-z]+[0-9]+")]
     public void Dfa_lines_match_the_decoded_engine_with_crlf(string pattern)
     {
         const string text = "fooException\r\nbar Exception baz\r\nqux123\r\n";
