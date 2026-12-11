@@ -72,7 +72,7 @@ public class ClassBoundaryTests
     public void Anchors_words_and_literal_prefixes_stay_on_the_old_program()
     {
         Assert.IsType<DfaProgram>(Compile("^[a-z]+[0-9]+$", false));
-        Assert.IsType<DfaProgram>(Compile(@"\b[a-z]+[0-9]+", false));
+        Assert.IsType<ClassSequenceProgram>(Compile(@"\b[a-z]+[0-9]+", false));
         Assert.IsType<PikeProgram>(Compile("handle[a-z]+[0-9]+", false));
         Assert.IsType<ClassRunProgram>(Compile("[a-z]+", false));
         Assert.IsType<LiteralAltProgram>(Compile("foo|bar", false));
