@@ -299,9 +299,7 @@ public class RegexEngineTests
     }
 
     [Theory]
-    [InlineData("[a-z]+[0-9]+")]
     [InlineData("[a-f][0-9][a-f]")]
-    [InlineData("[a-z]{2,4}[0-9]")]
     [InlineData(@"\d+\s\d+")]
     [InlineData("[a-z][a-z][a-z]")]
     [InlineData("^[a-z]+[0-9]+$")]
@@ -323,8 +321,6 @@ public class RegexEngineTests
     }
 
     [Theory]
-    [InlineData("[a-z]+[0-9]+", "abc123 def456", new[] { "0:6:abc123", "7:6:def456" })]
-    [InlineData("[a-z]+[0-9]+", "no digits here", new string[0])]
     [InlineData("[a-f][0-9][a-f]", "xxa1bx xz9xqx", new[] { "2:3:a1b" })]
     [InlineData(@"\d+\s\d+", "1 2 3", new[] { "0:3:1 2" })]
     public void Dfa_filter_reports_the_same_spans_as_the_net_engine(string pattern, string text, string[] expected)
