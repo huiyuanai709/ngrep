@@ -102,6 +102,30 @@ public class PosixGrepTests
     }
 
     [Fact]
+    public void Literal_gap_list_finds_a_match_past_the_first_read()
+    {
+        using var tree = Temp();
+        // A complete non-matching line in the first chunk, then the only match later.
+        var body = "nope\n" + new string('a', 180 * 1024) + "\nfooOnlybar\n";
+        File.WriteAllText(tree.File("big.txt"), body);
+        var found = Run("foo.*bar", tree.Root, "-j", "1");
+        Assert.Equal(ExitCodes.Success, found.Code);
+        Assert.Contains("big.txt:3:", found.Stdout, StringComparison.Ordinal);
+        Assert.Contains("fooOnlybar", found.Stdout, StringComparison.Ordinal);
+
+        var listed = Run("-l", "foo.*bar", tree.Root, "-j", "1");
+        Assert.Equal(ExitCodes.Success, listed.Code);
+        Assert.Contains("big.txt", listed.Stdout, StringComparison.Ordinal);
+
+        var early = "fooXbar\n" + new string('b', 180 * 1024) + "\nfooYbar\n";
+        File.WriteAllText(tree.File("early.txt"), early);
+        var first = Run("-m", "1", "foo.*bar", tree.File("early.txt"), "-j", "1");
+        Assert.Equal(ExitCodes.Success, first.Code);
+        Assert.Contains("1:1:fooXbar", first.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("fooYbar", first.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Quiet_stops_reading_after_the_first_matching_file()
     {
         using var tree = Temp();

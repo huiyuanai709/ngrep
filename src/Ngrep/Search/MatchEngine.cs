@@ -352,6 +352,24 @@ internal sealed class MatchPlan
         }
 
         bytes = bytes[TextFiles.Utf8BomLength(bytes)..];
+        if (GapEarlyStop.TryTake(out var earlyIndex, out var earlyLength, out var earlyHit))
+        {
+            if (!earlyHit)
+            {
+                matched = false;
+                return true;
+            }
+
+            var early = new List<Hit>(1) { new Hit(earlyIndex, earlyLength, "") };
+            if (!EmitByteHits(bytes, relativePath, early, matches, plan.MaxCount, raw, plan.NeedLineText))
+            {
+                return false;
+            }
+
+            matched = true;
+            return true;
+        }
+
         // -l and -q stop at the first hit. Scanning the whole file for ASCII first
         // faults every page of a large map before that search can return. A miss, or a
         // non-ASCII prefix, still falls back when the byte engine is not UTF-8 safe.

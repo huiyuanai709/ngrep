@@ -64,6 +64,9 @@ internal sealed class MetaRegex
     /// </summary>
     public bool Utf8Safe => _fast is LiteralGapProgram;
 
+    /// <summary>A same-line literal gap. Null when the dot matches newline.</summary>
+    public LiteralGapProgram? LineGap => _fast is LiteralGapProgram gap && !gap.DotAll ? gap : null;
+
     /// <summary>
     /// <c>-l</c> can search before the full-file ASCII scan. A class sequence miss
     /// reads the whole file either way, and scanning it cold is slower than the

@@ -197,11 +197,11 @@ internal static class AsyncScheduler
         }
 
         var emitGate = new object();
-        var tasks = new Task[workers];
-        for (var i = 0; i < workers; i++)
+        // A quiet hit is a short search. One worker runs on this thread so the first
+        // directory is listed without waiting for the pool. The others still run, so a
+        // full-tree miss keeps the parallel walk.
+        void Worker()
         {
-            tasks[i] = Task.Run(() =>
-            {
                 var files = new List<WalkedFile>(32);
                 var children = new List<WalkDir>(8);
                 var local = new List<SearchMatch>(4);
@@ -297,12 +297,26 @@ internal static class AsyncScheduler
                 {
                     queue.Fail(ex);
                 }
-            }, CancellationToken.None);
+        }
+
+        var inline = stopOnMatch && workers > 1;
+        var tasks = new Task[inline ? workers - 1 : workers];
+        for (var i = 0; i < tasks.Length; i++)
+        {
+            tasks[i] = Task.Run(Worker);
+        }
+
+        if (inline)
+        {
+            Worker();
         }
 
         try
         {
-            await Task.WhenAll(tasks);
+            if (tasks.Length > 0)
+            {
+                await Task.WhenAll(tasks);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

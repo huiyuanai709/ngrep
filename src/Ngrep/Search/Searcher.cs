@@ -491,7 +491,7 @@ internal static class Searcher
         }
 
         BeforeConfirm?.Invoke(file.RelativePath);
-        var stop = ByteConfirm.ArmFresh(plan);
+        var stop = ByteConfirm.ArmFresh(plan) ?? GapEarlyStop.TryArm(plan);
         try
         {
             using var read = TextFiles.Read(file.FullPath, stop, plan.SearchBinary, cancellation);
@@ -528,6 +528,7 @@ internal static class Searcher
         finally
         {
             ByteConfirm.Disarm();
+            GapEarlyStop.Disarm();
         }
     }
 
