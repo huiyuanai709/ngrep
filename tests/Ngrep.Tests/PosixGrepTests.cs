@@ -102,6 +102,34 @@ public class PosixGrepTests
     }
 
     [Fact]
+    public void Quiet_stops_reading_after_the_first_matching_file()
+    {
+        using var tree = Temp();
+        File.WriteAllText(tree.File("a.txt"), "foo\n");
+        File.WriteAllText(tree.File("b.txt"), "foo\n");
+        var seen = new List<string>();
+        Searcher.BeforeConfirm = seen.Add;
+        try
+        {
+            var found = Run("-q", "foo", tree.Root, "-j", "1");
+            Assert.Equal(ExitCodes.Success, found.Code);
+            Assert.Equal("", found.Stdout);
+            Assert.Contains(seen, static path => path == "a.txt");
+            Assert.DoesNotContain(seen, static path => path == "b.txt");
+
+            seen.Clear();
+            var stats = Run("-q", "--stats", "foo", tree.Root, "-j", "1");
+            Assert.Equal(ExitCodes.Success, stats.Code);
+            Assert.Equal("", stats.Stdout);
+            Assert.Contains(seen, static path => path == "b.txt");
+        }
+        finally
+        {
+            Searcher.BeforeConfirm = null;
+        }
+    }
+
+    [Fact]
     public void Quiet_is_mutually_exclusive_with_the_other_reports()
     {
         using var tree = Temp();
