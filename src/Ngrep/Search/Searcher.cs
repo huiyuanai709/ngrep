@@ -306,38 +306,7 @@ internal static class Searcher
         return Finish(matches, workers: 1, without, tally, clock);
     }
 
-    private static int ResolveWorkers(SearchQuery query)
-    {
-        if (query.MaxDegreeOfParallelism < 0)
-        {
-            throw new ArgumentException("--threads must be a positive integer.");
-        }
-
-        if (query.MaxDegreeOfParallelism > 0)
-        {
-            return query.MaxDegreeOfParallelism;
-        }
-
-        var env = Environment.GetEnvironmentVariable("NGREP_THREADS");
-        var name = "NGREP_THREADS";
-        if (string.IsNullOrWhiteSpace(env))
-        {
-            env = Environment.GetEnvironmentVariable("NETGREP_THREADS");
-            name = "NETGREP_THREADS";
-        }
-
-        if (!string.IsNullOrWhiteSpace(env))
-        {
-            if (!int.TryParse(env, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed) || parsed < 1)
-            {
-                throw new ArgumentException($"{name} must be a positive integer.");
-            }
-
-            return parsed;
-        }
-
-        return Math.Max(1, Environment.ProcessorCount);
-    }
+    private static int ResolveWorkers(SearchQuery query) => WorkerCount.Resolve(query.MaxDegreeOfParallelism);
 
     private static async Task<SearchOutcome> ScanAndFinish(
         string start,
@@ -995,6 +964,46 @@ internal static class Searcher
 
         var column = left.Column.CompareTo(right.Column);
         return column != 0 ? column : left.Text.Length.CompareTo(right.Text.Length);
+    }
+}
+
+/// <summary>
+/// <c>-j</c> when it is set. Zero uses <c>NGREP_THREADS</c>, then <c>NETGREP_THREADS</c>,
+/// then <see cref="Environment.ProcessorCount"/>. Shared by content search and <c>--files</c>.
+/// </summary>
+internal static class WorkerCount
+{
+    public static int Resolve(int requested)
+    {
+        if (requested < 0)
+        {
+            throw new ArgumentException("--threads must be a positive integer.");
+        }
+
+        if (requested > 0)
+        {
+            return requested;
+        }
+
+        var env = Environment.GetEnvironmentVariable("NGREP_THREADS");
+        var name = "NGREP_THREADS";
+        if (string.IsNullOrWhiteSpace(env))
+        {
+            env = Environment.GetEnvironmentVariable("NETGREP_THREADS");
+            name = "NETGREP_THREADS";
+        }
+
+        if (!string.IsNullOrWhiteSpace(env))
+        {
+            if (!int.TryParse(env, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed) || parsed < 1)
+            {
+                throw new ArgumentException($"{name} must be a positive integer.");
+            }
+
+            return parsed;
+        }
+
+        return Math.Max(1, Environment.ProcessorCount);
     }
 }
 

@@ -9,6 +9,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Roslyn feature runtime-async=on. SDK 11.0.100 passes $(Features) as -features:. -->
+    <Features>runtime-async=on</Features>
     <InvariantGlobalization>true</InvariantGlobalization>
     <PublishAot>true</PublishAot>
     <IlcOptimizationPreference>Speed</IlcOptimizationPreference>
