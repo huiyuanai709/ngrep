@@ -197,6 +197,14 @@ internal static partial class MachineOutput
             switch (_format)
             {
                 case OutputFormat.Text:
+                    if (!_presentation.Color)
+                    {
+                        // A path per file, flushed once per file, was most of -l after the
+                        // scan had already stopped. The block buffer flushes itself.
+                        AppendPath(path);
+                        return;
+                    }
+
                     TextLayout.WriteFilePath(path, _presentation);
                     break;
                 case OutputFormat.Ndjson:
@@ -211,6 +219,24 @@ internal static partial class MachineOutput
             }
 
             Console.Out.Flush();
+        }
+
+        private void AppendPath(string path)
+        {
+            _sink.Append(path);
+            if (_presentation.NullPaths)
+            {
+                _sink.Append('\0');
+            }
+            else
+            {
+                _sink.Append('\n');
+            }
+
+            if (_flushEachLine || _sink.Length >= SinkFlush)
+            {
+                FlushSink();
+            }
         }
 
         private void CountOnly(string path, int count)

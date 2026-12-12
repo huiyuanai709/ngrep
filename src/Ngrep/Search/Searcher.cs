@@ -387,10 +387,11 @@ internal static class Searcher
         var stopOnMatch = plan.Report == ReportMode.Quiet && plan.StopAtFirst;
         ConfirmFile Show(ConfirmFile file) =>
             new(file.FullPath, DisplayPath(query.DisplayRoot, file.RelativePath, rootIsFile: false));
-        if (stream != null && !stopOnMatch)
+        if (stream != null)
         {
-            // Do not list or sort the tree before reading. Hits print as each file is
-            // confirmed, while later directories are still being walked.
+            // The work queue lists and reads on the same workers. Quiet used to take the
+            // single-producer channel instead, which made a full-tree miss much slower than
+            // the same miss printed as a dump. stopOnMatch still ends the walk at the first hit.
             await AsyncScheduler.EmitScan(
                 start,
                 stats,
@@ -403,7 +404,8 @@ internal static class Searcher
                 cancellation,
                 (file, local, token) => TryCollectAsync(Show(file), plan, local, stats, filesWithoutMatch: null, tally, token),
                 (file, matches, result) => stream.Accept(new EmitJob(Show(file)), matches, result),
-                query.EmitEmptyFiles);
+                query.EmitEmptyFiles,
+                stopOnMatch);
             return new ScanResult([], degree, null, stream);
         }
 
@@ -489,7 +491,7 @@ internal static class Searcher
         }
 
         BeforeConfirm?.Invoke(file.RelativePath);
-        var stop = ByteConfirm.ArmFresh(plan);
+        var stop = ByteConfirm.ArmFresh(plan) ?? GapEarlyStop.TryArm(plan);
         try
         {
             using var read = TextFiles.Read(file.FullPath, stop, plan.SearchBinary, cancellation);
@@ -526,6 +528,7 @@ internal static class Searcher
         finally
         {
             ByteConfirm.Disarm();
+            GapEarlyStop.Disarm();
         }
     }
 

@@ -672,6 +672,15 @@ internal static class NgrepCli
                 Batch = stream.File,
             };
         }
+        else
+        {
+            // Quiet prints nothing, but it still has to use the work queue. The batch
+            // only exists so the search can count a hit for the exit code.
+            events = new SearchEvents
+            {
+                Batch = static _ => { },
+            };
+        }
 
         var roots = searchStdin ? [StandardInput.DisplayPath] : bound.Paths;
         var multiple = roots.Length > 1;
