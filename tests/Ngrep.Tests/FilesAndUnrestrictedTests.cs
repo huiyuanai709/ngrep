@@ -1,4 +1,7 @@
+using System.Text;
 using Ngrep.Cli;
+using Ngrep.Ignore;
+using Ngrep.Search;
 
 namespace Ngrep.Tests;
 
@@ -89,6 +92,123 @@ public class FilesAndUnrestrictedTests
         var withMatches = Lines("NEEDLE", tree.Root, "-l", "-j", "1");
         Assert.Equal(ExitCodes.Success, withMatches.Code);
         Assert.Equal("a.txt", withMatches.Stdout.Trim());
+    }
+
+    [Fact]
+    public void Files_parallel_listing_matches_sequential_order()
+    {
+        using var tree = Temp();
+        Directory.CreateDirectory(Path.Combine(tree.Root, ".git"));
+        File.WriteAllText(tree.File(".gitignore"), "build/\n*.log\n");
+        File.WriteAllText(tree.File("z.txt"), "z\n");
+        File.WriteAllText(tree.File("a/b.txt"), "b\n");
+        File.WriteAllText(tree.File("a/skip.log"), "no\n");
+        File.WriteAllText(tree.File("a/.gitignore"), "n/\n");
+        File.WriteAllText(tree.File("a/n/c.txt"), "c\n");
+        File.WriteAllText(tree.File("build/keep.txt"), "no\n");
+        File.WriteAllText(tree.File("m/d.txt"), "d\n");
+        File.WriteAllText(tree.File("m/.hidden"), "h\n");
+        File.WriteAllText(tree.File("src/a.cs"), "code\n");
+        File.WriteAllText(tree.File("src/b.log"), "no\n");
+        File.CreateSymbolicLink(tree.File("link.txt"), tree.File("z.txt"));
+        for (var i = 0; i < 24; i++)
+        {
+            File.WriteAllText(tree.File($"wide/w{i:00}/f.txt"), "f\n");
+            File.WriteAllText(tree.File($"wide/w{i:00}/nested/g.txt"), "g\n");
+        }
+
+        var expected = new StringBuilder();
+        expected.Append("z.txt\na/b.txt\nm/d.txt\nsrc/a.cs\n");
+        for (var i = 0; i < 24; i++)
+        {
+            expected.Append("wide/w").Append(i.ToString("00")).Append("/f.txt\n");
+            expected.Append("wide/w").Append(i.ToString("00")).Append("/nested/g.txt\n");
+        }
+
+        var text = expected.ToString().TrimEnd();
+        Assert.Equal(text, Lines("--files", "-j", "1", tree.Root).Stdout.Trim());
+        Assert.Equal(text, Lines("--files", tree.Root).Stdout.Trim());
+        for (var i = 0; i < 8; i++)
+        {
+            Assert.Equal(text, Lines("--files", "-j", "8", tree.Root).Stdout.Trim());
+        }
+
+        // A global sort would put a/b.txt ahead of z.txt. The walk lists files before subdirectories.
+        Assert.NotEqual(
+            text.Split('\n').OrderBy(line => line, StringComparer.Ordinal).ToArray(),
+            text.Split('\n'));
+
+        const string hidden =
+            """
+            .gitignore
+            z.txt
+            a/.gitignore
+            a/b.txt
+            m/.hidden
+            m/d.txt
+            src/a.cs
+            """;
+        var hiddenHead = Lines("--files", "--hidden", "-j", "1", tree.Root).Stdout;
+        Assert.StartsWith(hidden.Trim() + "\nwide/w00/f.txt\n", hiddenHead);
+        Assert.Equal(hiddenHead, Lines("--files", "--hidden", "-j", "8", tree.Root).Stdout);
+        Assert.DoesNotContain("keep.txt", hiddenHead, StringComparison.Ordinal);
+        Assert.DoesNotContain("skip.log", hiddenHead, StringComparison.Ordinal);
+        Assert.DoesNotContain("link.txt", hiddenHead, StringComparison.Ordinal);
+        Assert.DoesNotContain("a/n/", hiddenHead, StringComparison.Ordinal);
+
+        var logs = Lines("--files", "--no-ignore", "-g", "*.log", "-j", "1", tree.Root).Stdout;
+        Assert.Equal("a/skip.log\nsrc/b.log", logs.Trim());
+        Assert.Equal(logs, Lines("--files", "--no-ignore", "-g", "*.log", "-j", "8", tree.Root).Stdout);
+
+        var nested = Lines("--files", "-j", "1", tree.File("a")).Stdout;
+        Assert.Equal("b.txt", nested.Trim());
+        Assert.Equal(nested, Lines("--files", "-j", "8", tree.File("a")).Stdout);
+
+        var ignore = Path.Combine(tree.Root, "extra.ignore");
+        File.WriteAllText(ignore, "z.txt\n");
+        var previous = Directory.GetCurrentDirectory();
+        Directory.SetCurrentDirectory(tree.Root);
+        try
+        {
+            var ignored = Lines("--files", "--ignore-file", ignore, "-j", "1", tree.Root).Stdout;
+            Assert.DoesNotContain("\nz.txt\n", "\n" + ignored, StringComparison.Ordinal);
+            Assert.Contains("a/b.txt", ignored, StringComparison.Ordinal);
+            Assert.Equal(ignored, Lines("--files", "--ignore-file", ignore, "-j", "8", tree.Root).Stdout);
+        }
+        finally
+        {
+            Directory.SetCurrentDirectory(previous);
+        }
+
+        var quiet = Lines("--files", "-q", "-j", "8", tree.Root);
+        Assert.Equal(ExitCodes.Success, quiet.Code);
+        Assert.Equal("", quiet.Stdout);
+
+        var seen = 0;
+        var cts = new CancellationTokenSource();
+        TreeWalker.BeforeCollect = _ =>
+        {
+            if (Interlocked.Increment(ref seen) >= 4)
+            {
+                cts.Cancel();
+            }
+        };
+        try
+        {
+            var canceled = Record.Exception(() => FileList.Collect(
+                tree.Root,
+                IgnorePolicy.All,
+                includeHidden: false,
+                PathFilter.AcceptAll,
+                noMessages: false,
+                cts.Token,
+                workers: 8));
+            Assert.IsType<OperationCanceledException>(canceled);
+        }
+        finally
+        {
+            TreeWalker.BeforeCollect = null;
+        }
     }
 
     [Fact]

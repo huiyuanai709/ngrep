@@ -544,7 +544,7 @@ internal static class NgrepCli
 
         if (result.GetValue(listFiles))
         {
-            return ListFiles(result, glob, iglob, ignoreFile, type, typeNot, adds, noIgnore, noIgnoreVcs, hidden, quiet, noMessages, filesWith, filesWithout, count, nullPaths, cancellationToken);
+            return ListFiles(result, glob, iglob, ignoreFile, type, typeNot, adds, noIgnore, noIgnoreVcs, hidden, quiet, noMessages, filesWith, filesWithout, count, nullPaths, threads, cancellationToken);
         }
 
         var bound = SearchSyntax.Bind(result, typeList: false);
@@ -860,6 +860,7 @@ internal static class NgrepCli
         Option<bool> filesWithout,
         Option<bool> count,
         Option<bool> nullPaths,
+        Option<int> threads,
         CancellationToken cancellationToken)
     {
         if (result.GetValue(filesWith) || result.GetValue(filesWithout) || result.GetValue(count))
@@ -882,7 +883,8 @@ internal static class NgrepCli
                 includeHidden: result.GetValue(hidden),
                 filter,
                 result.GetValue(noMessages),
-                cancellationToken);
+                cancellationToken,
+                ThreadCount(result, threads));
         }
         catch (SearchPathException ex)
         {
