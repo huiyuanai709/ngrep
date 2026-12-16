@@ -128,6 +128,8 @@ JSON is written with `Utf8JsonWriter`. `JsonSerializer` reflection is disabled i
 
 The executable targets `net11.0`, sets `PublishAot`, `InvariantGlobalization`, and turns off reflection-based JSON, EventSource, and metadata updates. `--ignore-case` compares with ordinal ignore-case. Culture-specific casing is intentionally unavailable.
 
+Native AOT publish uses the stock .NET GC on every RID. `PublishWithSatoriGC` stays in the project so `-p:UseSatoriGC=true` selects Satori and `-p:UseSatoriGC=false` keeps the stock GC. `Directory.Build.props` sets that default before the Satori SDK imports, which otherwise turn Satori on when `UseSatoriGC` is empty.
+
 The CLI awaits the worker tasks. Workers read regular files synchronously and perform byte matching on the same thread. The stream API remains asynchronous. The entry point returns `Task<int>` and awaits `ParseResult.InvokeAsync`.
 
 `dotnet build` and `dotnet test` stay on the JIT. `dotnet publish -c Release` produces the native binary. Remaining gaps are listed in the README after that publish.

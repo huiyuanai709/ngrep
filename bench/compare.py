@@ -105,7 +105,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("ngrep", help="optimized Native AOT executable")
     ap.add_argument("--baseline", help="optional original Native AOT executable")
-    ap.add_argument("--control", help="optional original executable with the new GC setting")
+    ap.add_argument("--control", help="optional original executable built with the stock GC")
     ap.add_argument("--rg", default="rg")
     ap.add_argument("--runs", default=9, type=int)
     ap.add_argument("--jobs", default=4, type=int)

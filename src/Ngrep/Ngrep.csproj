@@ -21,9 +21,9 @@
     <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
     <ServerGarbageCollection>false</ServerGarbageCollection>
-    <!-- Directory.Build.props selects the stock GC on linux-x64 before SDK imports.
-         Other targets keep Satori. /p:UseSatoriGC=true or false overrides either. -->
-    <UseSatoriGC Condition="'$(UseSatoriGC)' == ''">true</UseSatoriGC>
+    <!-- Directory.Build.props selects the stock GC on every RID before the Satori
+         SDK imports. /p:UseSatoriGC=true selects Satori. /p:UseSatoriGC=false keeps stock. -->
+    <UseSatoriGC Condition="'$(UseSatoriGC)' == ''">false</UseSatoriGC>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="2.0.12" />
