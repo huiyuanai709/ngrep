@@ -4,8 +4,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Deterministic>true</Deterministic>
     <LangVersion>latest</LangVersion>
-    <!-- Set this before the Satori SDK supplies its default. The stock GC lowers
-         startup time for short-lived linux-x64 searches. Explicit overrides win. -->
-    <UseSatoriGC Condition="'$(MSBuildProjectName)' == 'Ngrep' and '$(RuntimeIdentifier)' == 'linux-x64' and '$(UseSatoriGC)' == ''">false</UseSatoriGC>
+    <!-- Set this before the Satori SDK supplies its default. Native AOT publish
+         uses the stock GC on every RID. -p:UseSatoriGC=true or false still wins. -->
+    <UseSatoriGC Condition="'$(MSBuildProjectName)' == 'Ngrep' and '$(UseSatoriGC)' == ''">false</UseSatoriGC>
   </PropertyGroup>
 </Project>
