@@ -41,7 +41,17 @@ CASES = [
     ("tiny-list", "tiny", ["-F", "-l", "public"], 0),
     ("source-count", "source", ["-F", "-c", "return"], 0),
     ("source-miss", "source", ["-F", "-c", "noSuchSymbol_x4Qv03"], 1),
+    ("context-rows", "log", ["-n", "--column", "-C", "2", "-F", "ERROR"], 0),
+    ("match-rows", "log", ["-n", "--column", "-o", "-F", "worker"], 0),
+    ("ignore-miss", "project", ["-F", "-c", "noSuchSymbol_x4Qv03"], 1),
+    ("ignore-files", "project", ["--files"], 0),
+    ("utf8-word", "project", ["-c", r"\bInvoke\b"], 0),
+    ("utf8-class", "project", ["-c", "[A-Z]+_[0-9]+"], 0),
+    ("utf8-regex", "project", ["-c", r"\w+\s+=\s+\w+;"], 0),
 ]
+
+# Searched with the ignore rules on.
+IGNORING = {"project"}
 
 
 def generate(root):
@@ -60,6 +70,19 @@ def generate(root):
         folder.mkdir(parents=True)
         for j in range(50):
             (folder / f"f{j:02}.cs").write_bytes(b"    public static void Invoke(string arg) { /* test */ }\n" * 40)
+
+    # Sources with a byte order mark and a few lines that are not ASCII, under ignore rules.
+    project = root / "project"
+    (project / ".git").mkdir(parents=True)
+    (project / ".gitignore").write_text("*.log\n*.[oa]\nbin/\nobj/\n/out\n**/generated/*.cs\n!keep.cs\n*.user\n.vs/\npackages/*\n")
+    body = ("    // R\u00e9sum\u00e9 \u5904\u7406: CODE_42\n" + "    public static void Invoke(string arg) { value = arg; }\n" * 40).encode("utf-8-sig")
+    for i in range(100):
+        for name in ("src", "bin", "generated"):
+            folder = project / f"p{i:02}" / name
+            folder.mkdir(parents=True)
+            for j in range(20):
+                (folder / f"f{j:02}.cs").write_bytes(body)
+                (folder / f"f{j:02}.log").write_bytes(body)
 
     # Replay the project's own sources in a separate tree, excluding generated code.
     source = Path(__file__).resolve().parents[1] / "src" / "Ngrep"
@@ -133,7 +156,8 @@ def main():
             data = root / corpus
             tree = data.is_dir()
             cwd, path = (data, ".") if tree else (root, corpus)
-            argv = ["--no-config", "--no-ignore", "--color", "never", "-j", str(args.jobs), *flags, path]
+            ignore = [] if corpus in IGNORING else ["--no-ignore"]
+            argv = ["--no-config", *ignore, "--color", "never", "-j", str(args.jobs), *flags, path]
             samples = {key: [] for key in tools}
             digests = {}
             for key, binary in tools.items():
