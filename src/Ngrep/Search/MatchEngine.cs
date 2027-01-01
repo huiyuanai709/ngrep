@@ -525,9 +525,9 @@ internal sealed record MatchPlan
         // non-ASCII prefix, still falls back when the byte engine is not UTF-8 safe.
         var deferAscii = plan.StopAtFirst && plan.Metas.Length == 1 && !plan.Word && plan.Metas[0].StopBeforeAsciiScan;
         // Small files are cheaper to classify up front: the ASCII scan warms the bytes
-        // for the matcher, and a miss has to read them anyway. Large maps still search
+        // for the matcher, and a miss has to read them anyway. Large files still search
         // first so -l can stop without faulting the rest of the file.
-        if (deferAscii && !plan.Metas[0].Utf8Safe && bytes.Length < TextFiles.MmapThreshold)
+        if (deferAscii && !plan.Metas[0].Utf8Safe && bytes.Length < 256 * 1024)
         {
             deferAscii = false;
         }

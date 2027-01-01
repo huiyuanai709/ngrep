@@ -20,7 +20,7 @@ internal static class TextFiles
     public const int SplitBytes = 4 * 1024 * 1024;
 
     /// <summary>At this size a warm file is cheaper to map than to copy into a pooled buffer.</summary>
-    public const int MmapThreshold = 256 * 1024;
+    public const int MmapThreshold = 1024 * 1024;
 
     public static bool IsBinary(ReadOnlySpan<byte> bytes)
     {

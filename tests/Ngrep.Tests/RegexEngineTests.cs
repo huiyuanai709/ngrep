@@ -164,7 +164,7 @@ public class RegexEngineTests
     {
         using var tree = new TempDir();
         var body = new StringBuilder();
-        for (var i = 0; i < 8000; i++)
+        for (var i = 0; i < 32000; i++)
         {
             body.Append(i == 0 ? "EARLY token\n" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx token\n");
         }
@@ -397,7 +397,7 @@ public class RegexEngineTests
             MaxDegreeOfParallelism = 1,
         }).GetAwaiter().GetResult();
 
-    private static int TextFilesThreshold() => 256 * 1024;
+    private static int TextFilesThreshold() => Ngrep.Text.TextFiles.MmapThreshold;
 
     private sealed class TempDir : IDisposable
     {
