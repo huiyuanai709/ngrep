@@ -36,6 +36,32 @@ public class WorkQueueTests
     }
 
     [Fact]
+    public void Items_pushed_before_the_run_are_all_taken()
+    {
+        for (var round = 0; round < 2000; round++)
+        {
+            var taken = 0;
+            WorkQueue<int> queue = null!;
+            queue = new WorkQueue<int>(4, worker =>
+            {
+                while (queue.Take(worker, out _))
+                {
+                    Interlocked.Increment(ref taken);
+                    queue.Finish();
+                }
+            });
+            for (var i = 0; i < 20; i++)
+            {
+                queue.Push(0, i);
+                Thread.SpinWait(round % 200);
+            }
+
+            queue.Run();
+            Assert.Equal(20, taken);
+        }
+    }
+
+    [Fact]
     public void A_failure_stops_every_worker_and_is_thrown()
     {
         var taken = 0;

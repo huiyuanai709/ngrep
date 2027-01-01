@@ -14,7 +14,10 @@ internal sealed class WorkQueue<T>
     private int _sleeping;
     private int _started = 1;
     private int _running;
-    private int _pending;
+
+    // One more than the items until Run, so that workers which finish the first items do not end the queue
+    // while the caller is still pushing.
+    private int _pending = 1;
     private int _done;
     private int _halted;
     private Exception? _failure;
@@ -37,6 +40,7 @@ internal sealed class WorkQueue<T>
     /// <summary>Runs worker 0 on this thread and returns when every worker has returned.</summary>
     public void Run()
     {
+        Finish();
         Work(0);
 
         // Only a running worker starts another one, so once this is zero it stays zero.
