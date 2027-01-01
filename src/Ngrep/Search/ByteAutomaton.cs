@@ -471,7 +471,7 @@ internal static class ByteAutomaton
             trail = true;
         }
 
-        if (mins.Count < 2 || (mins.Count == 2 && !lead && !trail))
+        if (mins.Count is < 2 or > ClassSequenceProgram.MaxRuns || (mins.Count == 2 && !lead && !trail))
         {
             return false;
         }
