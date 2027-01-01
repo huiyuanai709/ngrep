@@ -13,7 +13,13 @@
     <Features>runtime-async=on</Features>
     <InvariantGlobalization>true</InvariantGlobalization>
     <PublishAot>true</PublishAot>
-    <IlcOptimizationPreference>Speed</IlcOptimizationPreference>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <!-- Dehydrated relocations make the file smaller, but every start pays to rebuild them. -->
+    <IlcDehydrate>false</IlcDehydrate>
+    <!-- A fixed load address removes the startup relocations. StaticExecutable stays off: static
+         glibc still calls dlopen for passwd lookups (HOME unset on a terminal), which is only safe
+         against the same glibc version. -->
+    <PositionIndependentExecutable Condition="'$(RuntimeIdentifier)' == 'linux-x64' and '$(PositionIndependentExecutable)' == ''">false</PositionIndependentExecutable>
     <StripSymbols>true</StripSymbols>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <EventSourceSupport>false</EventSourceSupport>
@@ -27,6 +33,10 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="2.0.12" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <!-- Bind the existing directory imports at link time instead of probing for libc.so with dlopen. -->
+    <DirectPInvoke Include="libc" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Ngrep.Tests" />

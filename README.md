@@ -276,7 +276,7 @@ To cut a release, set `<Version>` in `src/Ngrep/Ngrep.csproj` and push a tag `vX
 | `ngrep-linux-x64-avx512`, `ngrep-win-x64-avx512.exe`, `ngrep-osx-x64-avx512` | Requires AVX-512 (`x86-64-v4`). Will not run without it. |
 | `ngrep-osx-arm64` | Apple silicon. No AVX2 or AVX-512 asset is built. |
 
-`dotnet publish -c Release -r linux-x64` is intended for the .NET 11 GA SDK (`11.0.100`). The result is a stripped ELF (~4.5 MB) that is dynamically linked against the system libc, not a fully static musl binary. `search --format ndjson` was run from that binary.
+`dotnet publish -c Release -r linux-x64` is intended for the .NET 11 GA SDK (`11.0.100`). The result is a stripped ELF (~6 MB) that is dynamically linked against the system libc, not a fully static musl binary. `linux-x64` is not position independent by default, which removes the startup relocations and also the randomized load address of the executable itself; pass `-p:PositionIndependentExecutable=true` to get a PIE. `search --format ndjson` was run from that binary.
 
 Search workers read files into pooled buffers and map large files once the size is known. The parallel CLI shares batches of up to 16 files. Single-worker searches retain sorted, depth-first traversal. Exact line-local literals, including UTF-8 text, can be counted directly on the bytes. Plain rows use the first hit per line, including across multiple literal patterns. Columns count UTF-16 code units. The output writer consumes byte ranges before releasing the input buffer or file mapping. Reports that need individual hits, context, Unicode boundaries or captures keep their corresponding confirmation paths. See [DESIGN.md](DESIGN.md) for details.
 

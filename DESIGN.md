@@ -130,6 +130,8 @@ The executable targets `net11.0`, sets `PublishAot`, `InvariantGlobalization`, a
 
 Native AOT publish uses the stock .NET GC on every RID. `PublishWithSatoriGC` stays in the project so `-p:UseSatoriGC=true` selects Satori and `-p:UseSatoriGC=false` keeps the stock GC. `Directory.Build.props` sets that default before the Satori SDK imports, which otherwise turn Satori on when `UseSatoriGC` is empty.
 
+Startup is a large share of a short search, so the publish settings favour it. `OptimizationPreference=Speed` is the property the SDK reads. `IlcDehydrate=false` stores relocated data ready to use instead of rebuilding it on each start. `linux-x64` links without PIE, and the `libc` directory imports are bound at link time rather than through `dlopen`. `StaticExecutable` is off: static glibc still loads name service modules with `dlopen` when a terminal session has no `HOME`, and that requires the glibc version the binary was linked with. `-static-pie` does not link with the GNU `ld` on the release runner.
+
 The CLI awaits the worker tasks. Workers read regular files synchronously and perform byte matching on the same thread. The stream API remains asynchronous. The entry point returns `Task<int>` and awaits `ParseResult.InvokeAsync`.
 
 `dotnet build` and `dotnet test` stay on the JIT. `dotnet publish -c Release` produces the native binary. Remaining gaps are listed in the README after that publish.
