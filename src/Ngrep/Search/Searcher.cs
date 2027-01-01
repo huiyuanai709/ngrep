@@ -817,6 +817,17 @@ internal static class Searcher
 
         raw?.Clear();
 
+        // The byte engine above scans for the literals itself and takes most ASCII files.
+        // What is left reads the file line by line, so a file without the literals stops here.
+        if (!plan.Invert && plan.Literals != null && plan.Literals.Misses(read.Span, plan.PrefilterIgnoreCase)
+            && !plan.HasFoldedKelvin(read.Span))
+        {
+            tally.File(matched: false);
+            filesWithoutMatch?.Add(file.RelativePath);
+            examined = true;
+            return true;
+        }
+
         if (MatchPlan.TryCollectMixed(read.Span, file.RelativePath, plan, matches, raw, out var mixedMatched, out var mixedLines))
         {
             tally.File(mixedMatched);
@@ -832,16 +843,6 @@ internal static class Searcher
         }
 
         raw?.Clear();
-
-        // The byte automaton already scans. A literal prefilter would read the file again.
-        if (plan.BytePrograms == null && !plan.Invert && plan.Literals != null && plan.Literals.Misses(read.Span, plan.PrefilterIgnoreCase)
-            && !plan.HasFoldedKelvin(read.Span))
-        {
-            tally.File(matched: false);
-            filesWithoutMatch?.Add(file.RelativePath);
-            examined = true;
-            return true;
-        }
 
         // A Pike VM walks every byte, so narrow to candidate lines first. This is the
         // same literal filter the no-automaton path uses, and it leaves non-ASCII files
