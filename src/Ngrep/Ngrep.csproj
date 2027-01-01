@@ -32,6 +32,8 @@
     <UseSatoriGC Condition="'$(UseSatoriGC)' == ''">false</UseSatoriGC>
   </PropertyGroup>
   <ItemGroup>
+    <!-- On Unix, .NET takes a shared flock on every file it opens. Searching does not need one. -->
+    <RuntimeHostConfigurationOption Include="System.IO.DisableFileLocking" Value="true" />
     <PackageReference Include="System.CommandLine" Version="2.0.12" />
   </ItemGroup>
   <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
