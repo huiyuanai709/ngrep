@@ -9,7 +9,13 @@ internal sealed class MatchPlan
 {
     public required string[] Patterns { get; init; }
 
-    public Regex[]? Regexes { get; init; }
+    /// <summary>
+    /// The .NET engines. When every pattern compiled to bytes they are built on first use, because
+    /// most searches never decode a file and construction is a visible share of a short search.
+    /// </summary>
+    public Regex[]? Regexes => RegexSource?.Value;
+
+    public Lazy<Regex[]>? RegexSource { get; init; }
 
     public required bool Regex { get; init; }
 
@@ -152,7 +158,7 @@ internal sealed class MatchPlan
             regex = false;
         }
 
-        Regex[]? regexes = null;
+        Lazy<Regex[]>? regexes = null;
         ByteProgram[]? bytePrograms = null;
         var nonBacktracking = false;
         if (regex)
@@ -171,42 +177,17 @@ internal sealed class MatchPlan
                 options |= RegexOptions.Singleline;
             }
 
-            regexes = new Regex[patterns.Length];
-            var programs = new ByteProgram[patterns.Length];
-            var allBytes = !query.Backtracking && !query.LineRegexp;
-            for (var i = 0; i < patterns.Length; i++)
+            if (!query.Backtracking && !query.LineRegexp)
             {
-                var patternOptions = folds[i] ? options | RegexOptions.IgnoreCase : options;
-                var source = query.LineRegexp ? AnchorWholeLine(patterns[i]) : patterns[i];
-                try
-                {
-                    regexes[i] = new Regex(source, patternOptions, TimeSpan.FromSeconds(5));
-                }
-                catch (NotSupportedException ex) when (nonBacktracking)
-                {
-                    // UseSystemResourceKeys makes ex.Message a resource id, so the
-                    // sentence below is the one the user reads. The inner exception
-                    // still carries the runtime's reason (backreference, lookaround,
-                    // atomic group, or the size limit).
-                    throw new ArgumentException(
-                        $"'{patterns[i]}' is not supported by the non-backtracking engine. Use -P/--pcre for backreferences, lookaround, and atomic groups.",
-                        ex);
-                }
-
-                var byteOptions = new ByteAutomaton.Options(folds[i], query.MultilineDotAll);
-                if (allBytes && ByteAutomaton.TryCompile(patterns[i], byteOptions, out var program))
-                {
-                    programs[i] = program;
-                }
-                else
-                {
-                    allBytes = false;
-                }
+                bytePrograms = CompileBytes(patterns, folds, query.MultilineDotAll);
             }
 
-            if (allBytes)
+            regexes = new Lazy<Regex[]>(() => BuildRegexes(patterns, folds, options, query.LineRegexp));
+            if (bytePrograms == null)
             {
-                bytePrograms = programs;
+                // The byte compiler accepts only patterns .NET accepts. Anything else is
+                // checked now so that a syntax error is reported before the walk starts.
+                _ = regexes.Value;
             }
         }
 
@@ -244,7 +225,7 @@ internal sealed class MatchPlan
         return new MatchPlan
         {
             Patterns = patterns,
-            Regexes = regexes,
+            RegexSource = regexes,
             Regex = regex,
             IgnoreCase = allFold && anyFold,
             MixedCase = mixed,
@@ -291,6 +272,45 @@ internal sealed class MatchPlan
             BytePrefilterFirst = bytePrefilterFirst,
             UseLinePrefilter = useLinePrefilter,
         };
+    }
+
+    private static ByteProgram[]? CompileBytes(string[] patterns, bool[] folds, bool dotAll)
+    {
+        var programs = new ByteProgram[patterns.Length];
+        for (var i = 0; i < patterns.Length; i++)
+        {
+            if (!ByteAutomaton.TryCompile(patterns[i], new ByteAutomaton.Options(folds[i], dotAll), out programs[i]))
+            {
+                return null;
+            }
+        }
+
+        return programs;
+    }
+
+    private static Regex[] BuildRegexes(string[] patterns, bool[] folds, RegexOptions options, bool wholeLine)
+    {
+        var regexes = new Regex[patterns.Length];
+        for (var i = 0; i < patterns.Length; i++)
+        {
+            var source = wholeLine ? AnchorWholeLine(patterns[i]) : patterns[i];
+            try
+            {
+                regexes[i] = new Regex(source, folds[i] ? options | RegexOptions.IgnoreCase : options, TimeSpan.FromSeconds(5));
+            }
+            catch (NotSupportedException ex) when ((options & RegexOptions.NonBacktracking) != 0)
+            {
+                // UseSystemResourceKeys makes ex.Message a resource id, so the
+                // sentence below is the one the user reads. The inner exception
+                // still carries the runtime's reason (backreference, lookaround,
+                // atomic group, or the size limit).
+                throw new ArgumentException(
+                    $"'{patterns[i]}' is not supported by the non-backtracking engine. Use -P/--pcre for backreferences, lookaround, and atomic groups.",
+                    ex);
+            }
+        }
+
+        return regexes;
     }
 
     private static SimdLiteralScanner? ExactLines(
@@ -978,7 +998,7 @@ internal sealed class MatchPlan
         out bool matched)
     {
         matched = false;
-        if (plan.Regexes == null || plan.BytePrograms == null)
+        if (plan.RegexSource == null || plan.BytePrograms == null)
         {
             return false;
         }
@@ -1030,7 +1050,7 @@ internal sealed class MatchPlan
             var slice = Encoding.ASCII.GetString(bytes[lineStart..end]);
             var shown = Encoding.ASCII.GetString(bytes[lineStart..textEnd]);
             hits.Clear();
-            foreach (var regex in plan.Regexes)
+            foreach (var regex in plan.Regexes!)
             {
                 foreach (var match in regex.EnumerateMatches(slice))
                 {
@@ -1130,7 +1150,7 @@ internal sealed class MatchPlan
         out bool matched)
     {
         matched = false;
-        if (!plan.UseLinePrefilter || plan.Invert || plan.WantsContext || plan.Literals == null || plan.Regexes == null)
+        if (!plan.UseLinePrefilter || plan.Invert || plan.WantsContext || plan.Literals == null || plan.RegexSource == null)
         {
             return false;
         }
@@ -1145,6 +1165,8 @@ internal sealed class MatchPlan
         {
             return false;
         }
+
+        var regexes = lineStarts.Count == 0 ? [] : plan.Regexes!;
 
         var countOnly = plan.Report == ReportMode.FilesWithoutMatch && !plan.CollectAll;
         // -c in text output needs the matching line count, not the matches. IsMatch skips the
@@ -1191,9 +1213,9 @@ internal sealed class MatchPlan
             if (countLinesOnly)
             {
                 var hitsLine = false;
-                for (var i = 0; i < plan.Regexes.Length; i++)
+                for (var i = 0; i < regexes.Length; i++)
                 {
-                    if (plan.Patterns[i].Length != 0 && plan.Regexes[i].IsMatch(slice))
+                    if (plan.Patterns[i].Length != 0 && regexes[i].IsMatch(slice))
                     {
                         hitsLine = true;
                         break;
@@ -1218,14 +1240,14 @@ internal sealed class MatchPlan
             }
 
             lineHits.Clear();
-            for (var i = 0; i < plan.Regexes.Length; i++)
+            for (var i = 0; i < regexes.Length; i++)
             {
                 if (plan.Patterns[i].Length == 0)
                 {
                     continue;
                 }
 
-                foreach (var match in plan.Regexes[i].EnumerateMatches(slice))
+                foreach (var match in regexes[i].EnumerateMatches(slice))
                 {
                     if (plan.Word && !WordBoundary.At(slice, match.Index, match.Length))
                     {

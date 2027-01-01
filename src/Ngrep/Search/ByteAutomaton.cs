@@ -702,6 +702,11 @@ internal static class ByteAutomaton
             }
             else if (!TryQuantifier(out min, out max))
             {
+                if (Failed)
+                {
+                    return null;
+                }
+
                 // A '{' that is not a quantifier is a literal in .NET. It belongs to the next atom.
                 return atom;
             }
@@ -714,6 +719,13 @@ internal static class ByteAutomaton
             }
 
             if (min > 48 || (max >= 0 && (max < min || max > 96 || max - min > 48)))
+            {
+                Failed = true;
+                return null;
+            }
+
+            // .NET rejects a second quantifier. '{' would otherwise start a literal.
+            if (Index < _pattern.Length && _pattern[Index] == '{' && TryQuantifier(out _, out _))
             {
                 Failed = true;
                 return null;
@@ -785,6 +797,7 @@ internal static class ByteAutomaton
                 value = (value * 10) + (_pattern[i] - '0');
                 if (value > 1000)
                 {
+                    Failed = true;
                     return false;
                 }
 
@@ -820,6 +833,7 @@ internal static class ByteAutomaton
                     return ParseClass();
                 case '\\':
                     return ParseEscape(inClass: false);
+                case '{' when TryQuantifier(out _, out _):
                 case ')' or '|' or '*' or '+' or '?' or ']':
                     Failed = true;
                     return null;
@@ -1039,7 +1053,9 @@ internal static class ByteAutomaton
                     Failed = true;
                     return null;
                 default:
-                    if (ch > 0x7F)
+                    // Every other letter or digit has a meaning this compiler does not implement
+                    // (\p{..}, \c, \k, \0) or is an error. Neither is the character itself.
+                    if (ch > 0x7F || char.IsAsciiLetterOrDigit(ch) || ch == '_')
                     {
                         Failed = true;
                         return null;
