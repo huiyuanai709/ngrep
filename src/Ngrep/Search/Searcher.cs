@@ -15,7 +15,7 @@ internal readonly record struct SearchMatch(
     string LineText,
     IReadOnlyList<ContextLine>? Before = null,
     IReadOnlyList<ContextLine>? After = null,
-    int Offset = 0);
+    long Offset = 0);
 
 internal enum ReportMode
 {
@@ -174,6 +174,9 @@ internal sealed class SearchEvents
     /// <summary>Opt into synchronous UTF-8 rows on the scanning worker. Batch still receives counts.</summary>
     public RawLineWriter? WriteRaw { get; init; }
 
+    /// <summary>The lock <see cref="WriteRaw"/> takes. A caller that holds it writes several times without rows of another file in between.</summary>
+    public object? OutputLock { get; init; }
+
     /// <summary>
     /// When true, the parallel scheduler holds one lock for the whole batch callback.
     /// Quiet and match streaming set this false. Quiet then takes no lock: the counters
@@ -290,8 +293,8 @@ internal static class Searcher
 
         var clock = Stopwatch.StartNew();
         var tally = new SearchTally();
-        var plan = MatchPlan.Create(query);
         var workers = ResolveWorkers(query);
+        var plan = MatchPlan.Create(query) with { Workers = workers };
         var start = Path.GetFullPath(query.Path);
         if (!File.Exists(start) && !Directory.Exists(start))
         {
@@ -499,7 +502,26 @@ internal static class Searcher
         var stop = ByteConfirm.ArmFresh(plan) ?? GapEarlyStop.TryArm(plan);
         try
         {
-            using var read = TextFiles.Read(file.FullPath, stop, plan.SearchBinary, cancellation);
+            using var read = TextFiles.Read(file.FullPath, stop, plan.SearchBinary, cancellation, plan.SplitsAtLines ? TextFiles.SplitBytes : TextFiles.MaxTextBytes);
+            if (read.Kind == ReadKind.TooLarge && plan.SplitsAtLines)
+            {
+                GapEarlyStop.Disarm();
+                var joined = LargeFile.Collect(file, plan, LargeFile.WindowBytes, matches, cancellation);
+                if (joined.Examined)
+                {
+                    tally.File(joined.Matched);
+                    if (!joined.Matched)
+                    {
+                        filesWithoutMatch?.Add(file.RelativePath);
+                    }
+
+                    return new ValueTask<ConfirmResult>(joined);
+                }
+
+                using var unreadable = PooledBytes.Unreadable();
+                return new ValueTask<ConfirmResult>(Confirm(unreadable, file, plan, matches, stats, filesWithoutMatch, tally, errorIfUnreadable));
+            }
+
             ByteConfirm.Adopt(stop);
             if (plan.Contextless is { } contextless && read.Kind == ReadKind.Ok)
             {
@@ -511,51 +533,65 @@ internal static class Searcher
                 ByteConfirm.Adopt(stop);
             }
 
-            var raw = plan.RawTextLines && plan.Contextless == null ? RawSink.Rent(plan.WriteRaw != null) : null;
-            if (MatchLoaded(read, file, plan, matches, stats, filesWithoutMatch, tally, errorIfUnreadable, raw, out var text, out var examined, out var matched, out var countedLines))
-            {
-                var done = Done(plan, matches, examined, matched);
-                if (raw?.Rows is { Count: > 0 })
-                {
-                    if (plan.WriteRaw is { } write)
-                    {
-                        // Keep the map or pooled buffer alive until formatting finishes.
-                        // No rows are published before the whole file has been validated.
-                        var bytes = read.Span;
-                        var rows = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(raw.Rows);
-                        write(file.RelativePath, bytes[TextFiles.Utf8BomLength(bytes)..], rows);
-                        done = done with { Lines = raw.LineCount() };
-                    }
-                    else
-                    {
-                        raw.Complete();
-                        done = done with { RawBody = raw.Body, RawRows = raw.CopyRows(), Lines = raw.LineCount() };
-                    }
-
-                    raw.Clear();
-                }
-                else if (countedLines >= 0)
-                {
-                    done = done with { Lines = countedLines };
-                }
-
-                return new ValueTask<ConfirmResult>(done);
-            }
-
-            if (TryCollectRaw(text, read.Span, file, plan, matches, filesWithoutMatch, tally, out var rawBody, out var rawRows, out var rawMatched))
-            {
-                var result = Done(plan, matches, examined: true, rawMatched, raw: true);
-                return new ValueTask<ConfirmResult>(result with { RawBody = rawBody, RawRows = rawRows, Lines = rawRows?.Count ?? 0 });
-            }
-
-            matched = CollectDecoded(text, file, plan, matches, filesWithoutMatch, tally, out var decodedLines);
-            return new ValueTask<ConfirmResult>(Done(plan, matches, examined: true, matched) with { Lines = decodedLines });
+            return new ValueTask<ConfirmResult>(Confirm(read, file, plan, matches, stats, filesWithoutMatch, tally, errorIfUnreadable));
         }
         finally
         {
             ByteConfirm.Disarm();
             GapEarlyStop.Disarm();
         }
+    }
+
+    /// <summary>Matches bytes that are already in memory.</summary>
+    internal static ConfirmResult Confirm(
+        PooledBytes read,
+        ConfirmFile file,
+        MatchPlan plan,
+        List<SearchMatch> matches,
+        WalkStats? stats,
+        ConcurrentBag<string>? filesWithoutMatch,
+        SearchTally tally,
+        bool errorIfUnreadable)
+    {
+        var raw = plan.RawTextLines && plan.Contextless == null ? RawSink.Rent(plan.WriteRaw != null) : null;
+        if (MatchLoaded(read, file, plan, matches, stats, filesWithoutMatch, tally, errorIfUnreadable, raw, out var text, out var examined, out var matched, out var countedLines))
+        {
+            var done = Done(plan, matches, examined, matched);
+            if (raw?.Rows is { Count: > 0 })
+            {
+                if (plan.WriteRaw is { } write)
+                {
+                    // Keep the map or pooled buffer alive until formatting finishes.
+                    // No rows are published before the whole file has been validated.
+                    var bytes = read.Span;
+                    var rows = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(raw.Rows);
+                    write(file.RelativePath, bytes[TextFiles.Utf8BomLength(bytes)..], rows);
+                    done = done with { Lines = raw.LineCount() };
+                }
+                else
+                {
+                    raw.Complete();
+                    done = done with { RawBody = raw.Body, RawRows = raw.CopyRows(), Lines = raw.LineCount() };
+                }
+
+                raw.Clear();
+            }
+            else if (countedLines >= 0)
+            {
+                done = done with { Lines = countedLines };
+            }
+
+            return done;
+        }
+
+        if (TryCollectRaw(text, read.Span, file, plan, matches, filesWithoutMatch, tally, out var rawBody, out var rawRows, out var rawMatched))
+        {
+            var result = Done(plan, matches, examined: true, rawMatched, raw: true);
+            return result with { RawBody = rawBody, RawRows = rawRows, Lines = rawRows?.Count ?? 0 };
+        }
+
+        matched = CollectDecoded(text, file, plan, matches, filesWithoutMatch, tally, out var decodedLines);
+        return Done(plan, matches, examined: true, matched) with { Lines = decodedLines };
     }
 
     /// <summary>
@@ -1003,7 +1039,7 @@ internal static class Searcher
         }
     }
 
-    private static int CountMatchedLines(List<SearchMatch> matches)
+    internal static int CountMatchedLines(List<SearchMatch> matches)
     {
         var count = 0;
         string? path = null;

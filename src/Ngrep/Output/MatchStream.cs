@@ -67,6 +67,9 @@ internal static partial class MachineOutput
             FileConcurrent(batch);
         }
 
+        /// <summary>Held by a worker that writes the rows of one file in several calls.</summary>
+        internal object OutputLock => _write;
+
         /// <summary>
         /// Switches this writer so <see cref="File"/> may run on several workers.
         /// Each worker formats into a thread-local buffer. The stdout lock is taken
@@ -545,7 +548,7 @@ internal static partial class MachineOutput
             // the workers. A pathological file (more than a million rows) still
             // streams under the lock so one thread cannot keep a giant private copy.
             if (Volatile.Read(ref _concurrent) != 0 && !_holdAutoHeading && !_useHeading && !_flushEachLine
-                && rows.Length <= 1_048_576 && body.Length <= TextFiles.MaxFileBytes)
+                && rows.Length <= 1_048_576 && body.Length <= 32 * 1024 * 1024)
             {
                 var local = RentRaw();
                 local.ResetWrittenCount();

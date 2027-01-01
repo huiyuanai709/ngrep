@@ -108,6 +108,17 @@ internal sealed record MatchPlan
 
     public RawLineWriter? WriteRaw { get; init; }
 
+    public object? OutputLock { get; init; }
+
+    /// <summary>Threads one search may use. A file that is searched in windows uses them for the windows.</summary>
+    public int Workers { get; init; } = 1;
+
+    /// <summary>
+    /// Every line gives the same result alone as in its file, so a large file can be searched in pieces.
+    /// Not for <c>-U</c>, context lines, a file anchor, or a pattern <see cref="LineLocalPattern"/> cannot prove.
+    /// </summary>
+    public bool SplitsAtLines { get; init; }
+
     /// <summary>
     /// A text <c>-c</c> report needs the number of matching lines, not the matches. The scan
     /// then counts lines instead of building a record for each.
@@ -279,6 +290,10 @@ internal sealed record MatchPlan
             CollectAll = query.Stats,
             OneRowPerLine = query.OneRowPerLine && !query.Stats,
             WriteRaw = query.Events?.WriteRaw,
+            OutputLock = query.Events?.OutputLock,
+            SplitsAtLines = !crosses && query.BeforeContext == 0 && query.AfterContext == 0
+                && (!regex || !HasAbsoluteAnchor(patterns))
+                && Array.TrueForAll(patterns, pattern => regex ? LineLocalPattern.Rewrite(pattern) != null : !pattern.Contains('\n')),
             RawTextLines = query.RawTextLines && !query.LineRegexp
                 && (lineScanner != null || (patterns.Length == 1 && patterns[0].Length > 0)),
             RawMatchText = query.RawMatchText,

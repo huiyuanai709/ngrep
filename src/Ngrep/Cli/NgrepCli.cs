@@ -208,11 +208,11 @@ internal static class NgrepCli
         };
         var binary = new Option<bool>("--binary")
         {
-            Description = "Search files with a NUL byte in the first 8 KiB and print matching lines. Those files are skipped otherwise. Ripgrep's --binary prints \"binary file matches\" instead of the line; this flag prints the line. -a/--text is the same search. Files over 32 MiB stay skipped.",
+            Description = "Search files with a NUL byte in the first 8 KiB and print matching lines. Those files are skipped otherwise. Ripgrep's --binary prints \"binary file matches\" instead of the line; this flag prints the line. -a/--text is the same search.",
         };
         var text = new Option<bool>("--text", "-a")
         {
-            Description = "Search binary files as if they were text and print matching lines, like ripgrep -a/--text. A NUL in the first 8 KiB does not skip the file. Stdin is included. --binary is the same search. Files over 32 MiB stay skipped.",
+            Description = "Search binary files as if they were text and print matching lines, like ripgrep -a/--text. A NUL in the first 8 KiB does not skip the file. Stdin is included. --binary is the same search.",
         };
         var threads = new Option<int>("-j", "--threads")
         {
@@ -220,7 +220,7 @@ internal static class NgrepCli
         };
         var listFiles = new Option<bool>("--files")
         {
-            Description = "List files that would be searched, one relative path per line, and do not search. No pattern. Respects ignore files, hidden names, globs, and types. Exit 0 if any path is listed, 1 if none, and 2 on error. Does not read file contents, so binary files and files over 32 MiB are listed. --format is ignored. -0 / --null prints each path followed by NUL. -q prints nothing and keeps that exit code.",
+            Description = "List files that would be searched, one relative path per line, and do not search. No pattern. Respects ignore files, hidden names, globs, and types. Exit 0 if any path is listed, 1 if none, and 2 on error. Does not read file contents, so binary files are listed. --format is ignored. -0 / --null prints each path followed by NUL. -q prints nothing and keeps that exit code.",
         };
         var filesWith = new Option<bool>("--files-with-matches", "-l")
         {
@@ -673,6 +673,7 @@ internal static class NgrepCli
             {
                 Batch = stream.File,
                 WriteRaw = rawTextLines && !autoHeading ? stream.WriteRawFile : null,
+                OutputLock = stream.OutputLock,
                 SerializeBatch = false,
                 BeginConcurrent = stream.EnableConcurrentEmit,
             };
