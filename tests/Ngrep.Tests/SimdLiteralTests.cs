@@ -186,6 +186,71 @@ public class SimdLiteralTests
     }
 
     [Fact]
+    public void Every_length_and_position_agrees_with_a_naive_scan()
+    {
+        string[][] sets =
+        [
+            ["Q"], ["qz"], ["a-b"], ["needle"], ["aa"], ["foo", "x"], ["todo", "fixme"],
+            ["ab", "abc", "b"], ["[x", "{y", "@z"],
+            [.. Enumerable.Range(0, 30).Select(i => $"k{i:00}w")],
+        ];
+        var random = new Random(7);
+        foreach (var set in sets)
+        {
+            foreach (var ignoreCase in new[] { false, true })
+            {
+                var needles = set.Select(Encoding.ASCII.GetBytes).ToArray();
+                var scanner = SimdLiteralScanner.Create(needles, ignoreCase);
+                for (var length = 0; length <= 330; length += length < 140 ? 1 : 19)
+                {
+                    for (var round = 0; round < 6; round++)
+                    {
+                        // Near misses come from the needles' own bytes.
+                        var hay = new byte[length];
+                        foreach (ref var value in hay.AsSpan())
+                        {
+                            var needle = needles[random.Next(needles.Length)];
+                            value = random.Next(4) == 0 ? (byte)(needle[random.Next(needle.Length)] ^ (random.Next(3) == 0 ? 0x20 : 0)) : (byte)'.';
+                        }
+
+                        var placed = needles[random.Next(needles.Length)];
+                        if (round % 2 == 0 && length >= placed.Length)
+                        {
+                            placed.CopyTo(hay, round == 0 ? length - placed.Length : random.Next(length - placed.Length + 1));
+                        }
+
+                        var expected = Naive(hay, needles, ignoreCase);
+                        foreach (var isa in Enum.GetValues<SimdIsa>().Where(SimdLiteralScanner.Supports))
+                        {
+                            Assert.Equal(expected, scanner.IndexOfAny(hay, isa));
+                        }
+
+                        Assert.Equal(expected, scanner.IndexOfAny(hay));
+                    }
+                }
+            }
+        }
+
+        static int Naive(byte[] hay, byte[][] needles, bool ignoreCase)
+        {
+            for (var at = 0; at < hay.Length; at++)
+            {
+                foreach (var needle in needles)
+                {
+                    if (at + needle.Length <= hay.Length
+                        && !needle.Where((value, i) => hay[at + i] != value
+                            && !(ignoreCase && char.IsAsciiLetter((char)value) && (hay[at + i] ^ 0x20) == value)).Any())
+                    {
+                        return at;
+                    }
+                }
+            }
+
+            return -1;
+        }
+    }
+
+    [Fact]
     public void Required_literals_still_reject_only_real_misses()
     {
         var or = LiteralQuery.FromPatterns(["foo", "bar"], regex: false)!;
