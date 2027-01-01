@@ -18,7 +18,8 @@ namespace Ngrep.Search;
 /// </summary>
 internal static class ByteAutomaton
 {
-    public readonly record struct Options(bool IgnoreCase, bool DotAll);
+    /// <param name="CrossLines">Off when no class may match a line feed, which is a search without <c>-U</c>.</param>
+    public readonly record struct Options(bool IgnoreCase, bool DotAll, bool CrossLines = true);
 
     public static bool TryCompile(string pattern, Options options, out ByteProgram program)
     {
@@ -36,20 +37,36 @@ internal static class ByteAutomaton
             }
         }
 
-        var parser = new Parser(pattern, options.IgnoreCase, options.DotAll);
+        var parser = new Parser(pattern, options);
         var ast = parser.ParseAlt(stopAtGroup: false);
         if (ast == null || parser.Failed || parser.Index != pattern.Length)
         {
             return false;
         }
 
-        ast = Simplify(ast);
-        if (TryLiteral(ast, options.IgnoreCase, out program))
+        if (!TryBuild(Simplify(ast), options.IgnoreCase, out program))
         {
-            return true;
+            return false;
         }
 
-        if (TryLiteralAlt(ast, options.IgnoreCase, out program))
+        // An empty match can sit at any position, including between the bytes of one character.
+        program.Utf8Exact = !parser.ReadsUnicode && !CanBeEmpty(ast);
+        program.LineLocal = !options.CrossLines && !parser.ReadsFileEnds;
+        return true;
+    }
+
+    private static bool CanBeEmpty(Re node) => node switch
+    {
+        ReLit or ReClass => false,
+        ReCat cat => Array.TrueForAll(cat.Parts, CanBeEmpty),
+        ReAlt alt => Array.Exists(alt.Parts, CanBeEmpty),
+        ReRep rep => rep.Min == 0 || CanBeEmpty(rep.Inner),
+        _ => true,
+    };
+
+    private static bool TryBuild(Re ast, bool ignoreCase, out ByteProgram program)
+    {
+        if (TryLiteral(ast, ignoreCase, out program) || TryLiteralAlt(ast, ignoreCase, out program))
         {
             return true;
         }
@@ -60,32 +77,11 @@ internal static class ByteAutomaton
             return true;
         }
 
-        if (TrySequence(ast, options.IgnoreCase, out program))
-        {
-            return true;
-        }
-
-        if (TryClassBoundary(ast, out program))
-        {
-            return true;
-        }
-
-        if (TryLiteralGap(ast, options.IgnoreCase, out program))
-        {
-            return true;
-        }
-
-        if (TryClassSequence(ast, out program))
-        {
-            return true;
-        }
-
-        if (!TryPike(ast, options.IgnoreCase, out program))
-        {
-            return false;
-        }
-
-        return true;
+        return TrySequence(ast, ignoreCase, out program)
+            || TryClassBoundary(ast, out program)
+            || TryLiteralGap(ast, ignoreCase, out program)
+            || TryClassSequence(ast, out program)
+            || TryPike(ast, ignoreCase, out program);
     }
 
     private static bool TryPike(Re ast, bool ignoreCase, out ByteProgram program)
@@ -593,17 +589,23 @@ internal static class ByteAutomaton
         private readonly string _pattern;
         private readonly bool _fold;
         private readonly bool _dotAll;
+        private readonly bool _crossLines;
 
-        public Parser(string pattern, bool fold, bool dotAll)
+        public Parser(string pattern, Options options)
         {
             _pattern = pattern;
-            _fold = fold;
-            _dotAll = dotAll;
+            _fold = options.IgnoreCase;
+            _dotAll = options.DotAll && options.CrossLines;
+            _crossLines = options.CrossLines;
         }
 
         public int Index { get; private set; }
 
         public bool Failed { get; private set; }
+
+        public bool ReadsUnicode { get; private set; }
+
+        public bool ReadsFileEnds { get; private set; }
 
         public Re? ParseAlt(bool stopAtGroup)
         {
@@ -820,6 +822,7 @@ internal static class ByteAutomaton
             {
                 case '.':
                     Index++;
+                    ReadsUnicode = true;
                     return new ReClass(DotMask(_dotAll), !_dotAll ? false : true);
                 case '^':
                     Index++;
@@ -839,7 +842,7 @@ internal static class ByteAutomaton
                     return null;
                 default:
                     Index++;
-                    return Lit((byte)ch);
+                    return Lit((byte)ch, inClass: false);
             }
         }
 
@@ -884,6 +887,7 @@ internal static class ByteAutomaton
             if (Index < _pattern.Length && _pattern[Index] == '^')
             {
                 negate = true;
+                ReadsUnicode = true;
                 Index++;
             }
 
@@ -899,6 +903,12 @@ internal static class ByteAutomaton
 
                 first = false;
                 int lo;
+                if (_pattern[Index] == '[' && Index + 1 < _pattern.Length && _pattern[Index + 1] == ':')
+                {
+                    Failed = true;
+                    return null;
+                }
+
                 if (_pattern[Index] == '\\')
                 {
                     var cls = ParseEscape(inClass: true);
@@ -981,7 +991,13 @@ internal static class ByteAutomaton
                 m3 = ~m3;
             }
 
-            return new ReClass((m0, m1, m2, m3), MaskHas(m0, m1, m2, m3, (byte)'\n'));
+            var mask = Class((m0, m1, m2, m3));
+            if ((mask.M0 | mask.M1 | mask.M2 | mask.M3) == 0)
+            {
+                Failed = true;
+            }
+
+            return mask;
         }
 
         private Re? ParseEscape(bool inClass)
@@ -994,6 +1010,8 @@ internal static class ByteAutomaton
 
             Index++;
             var ch = _pattern[Index++];
+            ReadsUnicode |= ch is 'd' or 'D' or 'w' or 'W' or 's' or 'S' or 'b' or 'B';
+            ReadsFileEnds |= ch is 'A' or 'z' or 'Z';
             switch (ch)
             {
                 case 'd':
@@ -1005,23 +1023,23 @@ internal static class ByteAutomaton
                 case 'W':
                     return Negate(WordMask());
                 case 's':
-                    return new ReClass(SpaceMask(), true);
+                    return Class(SpaceMask());
                 case 'S':
                     return Negate(SpaceMask());
                 case 'n':
-                    return Lit((byte)'\n');
+                    return Lit((byte)'\n', inClass);
                 case 'r':
-                    return Lit((byte)'\r');
+                    return Lit((byte)'\r', inClass);
                 case 't':
-                    return Lit((byte)'\t');
+                    return Lit((byte)'\t', inClass);
                 case 'f':
-                    return Lit((byte)'\f');
+                    return Lit((byte)'\f', inClass);
                 case 'v':
-                    return Lit((byte)'\v');
+                    return Lit((byte)'\v', inClass);
                 case 'a':
-                    return Lit(0x07);
+                    return Lit(0x07, inClass);
                 case 'e':
-                    return Lit(0x1B);
+                    return Lit(0x1B, inClass);
                 case 'A' when !inClass:
                     return new ReAnchor(AnchorKind.Bos);
                 case 'z' when !inClass:
@@ -1040,7 +1058,7 @@ internal static class ByteAutomaton
                     }
 
                     Index += 2;
-                    return Lit((byte)((hi << 4) | lo));
+                    return Lit((byte)((hi << 4) | lo), inClass);
                 case 'u':
                     if (!TryHex4(out var code) || code > 0x7F)
                     {
@@ -1048,7 +1066,7 @@ internal static class ByteAutomaton
                         return null;
                     }
 
-                    return Lit((byte)code);
+                    return Lit((byte)code, inClass);
                 case >= '1' and <= '9':
                     Failed = true;
                     return null;
@@ -1061,7 +1079,7 @@ internal static class ByteAutomaton
                         return null;
                     }
 
-                    return Lit((byte)ch);
+                    return Lit((byte)ch, inClass);
             }
         }
 
@@ -1087,10 +1105,18 @@ internal static class ByteAutomaton
             return true;
         }
 
-        private Re Lit(byte value)
+        private Re Lit(byte value, bool inClass)
         {
+            // \xE9 is a character, not the byte 0xE9, and that character is two bytes in the file.
+            if ((value == '\n' && !inClass && !_crossLines) || (value >= 0x80 && !inClass))
+            {
+                Failed = true;
+            }
+
+            ReadsUnicode |= value >= 0x80;
             if (_fold && IsLetter(value))
             {
+                ReadsUnicode = true;
                 ulong m0 = 0, m1 = 0, m2 = 0, m3 = 0;
                 AddByte(ref m0, ref m1, ref m2, ref m3, value);
                 AddByte(ref m0, ref m1, ref m2, ref m3, (byte)(value ^ 0x20));
@@ -1103,14 +1129,26 @@ internal static class ByteAutomaton
         private void AddByte(ref ulong m0, ref ulong m1, ref ulong m2, ref ulong m3, byte value)
         {
             Set(ref m0, ref m1, ref m2, ref m3, value);
+            ReadsUnicode |= value >= 0x80;
             if (_fold && IsLetter(value))
             {
+                ReadsUnicode = true;
                 Set(ref m0, ref m1, ref m2, ref m3, value ^ 0x20);
             }
         }
 
-        private static ReClass Negate((ulong M0, ulong M1, ulong M2, ulong M3) mask) =>
-            new((~mask.M0, ~mask.M1, ~mask.M2, ~mask.M3), !MaskHas(mask.M0, mask.M1, mask.M2, mask.M3, (byte)'\n'));
+        private ReClass Negate((ulong M0, ulong M1, ulong M2, ulong M3) mask) =>
+            Class((~mask.M0, ~mask.M1, ~mask.M2, ~mask.M3));
+
+        private ReClass Class((ulong M0, ulong M1, ulong M2, ulong M3) mask)
+        {
+            if (!_crossLines)
+            {
+                Clear(ref mask, (byte)'\n');
+            }
+
+            return new ReClass(mask, MaskHas(mask.M0, mask.M1, mask.M2, mask.M3, (byte)'\n'));
+        }
     }
 
     private static (ulong M0, ulong M1, ulong M2, ulong M3) DotMask(bool dotAll)
@@ -1598,7 +1636,16 @@ internal abstract class ByteProgram
     /// UTF-8 text. The meta engine already requires ASCII; this keeps the automaton
     /// fallback on the decoded engine for a non-ASCII file.
     /// </summary>
-    public virtual bool AsciiOnly => false;
+    public virtual bool AsciiOnly => true;
+
+    /// <summary>
+    /// The pattern names only ASCII characters and matches at least one, with no <c>.</c>, negated or Unicode class, word boundary or
+    /// case folding, so its spans in UTF-8 bytes are its spans in the text.
+    /// </summary>
+    public bool Utf8Exact { get; set; }
+
+    /// <summary>A match depends only on its own line: no class has a line feed and no anchor reads the file's ends.</summary>
+    public bool LineLocal { get; set; }
 
     public abstract void Collect(ReadOnlySpan<byte> text, bool allowNewline, bool stopAtFirst, List<ByteMatch> hits);
 
@@ -1653,6 +1700,8 @@ internal sealed class LiteralProgram : ByteProgram
         _scanner = SimdLiteralScanner.Create([needle], ignoreCase);
     }
 
+    public override bool AsciiOnly => false;
+
     public override void Collect(ReadOnlySpan<byte> text, bool allowNewline, bool stopAtFirst, List<ByteMatch> hits)
     {
         var from = 0;
@@ -1691,6 +1740,8 @@ internal sealed class LiteralAltProgram : ByteProgram
         _ignoreCase = ignoreCase;
         _any = SimdLiteralScanner.Create(needles, ignoreCase);
     }
+
+    public override bool AsciiOnly => false;
 
     public override void Collect(ReadOnlySpan<byte> text, bool allowNewline, bool stopAtFirst, List<ByteMatch> hits)
     {

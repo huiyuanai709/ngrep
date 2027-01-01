@@ -290,7 +290,7 @@ internal static class NgrepCli
         };
         var multiline = new Option<bool>("--multiline", "-U")
         {
-            Description = "Let a regex match span lines. ^ and $ are line anchors either way. '.' does not match a newline unless --multiline-dotall. The default engine is non-backtracking. -P selects the backtracking interpreter. No RegexOptions.Compiled.",
+            Description = "Let a regex match span lines. Without it, no class such as \\s or [^a] matches a newline. ^ and $ are line anchors either way. '.' does not match a newline unless --multiline-dotall. The default engine is non-backtracking. -P selects the backtracking interpreter. No RegexOptions.Compiled.",
         };
         var multilineDotAll = new Option<bool>("--multiline-dotall")
         {

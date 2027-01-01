@@ -125,23 +125,11 @@ internal static class ByteConfirm
         if (streamed)
         {
             state!.Active = false;
-            if (state.NonAscii)
-            {
-                return false;
-            }
-
-            knownMiss = state.Hit < 0;
+            knownMiss = !state.NonAscii && state.Hit < 0;
         }
 
         if (!CanHandle(plan))
         {
-            return false;
-        }
-
-        if (plan.Word && !Ascii.IsValid(span[TextFiles.Utf8BomLength(span)..]))
-        {
-            // A UTF-8 continuation byte is not a word boundary. Let the decoded
-            // matcher see the neighboring character, including on the first hit.
             return false;
         }
 
@@ -186,11 +174,6 @@ internal static class ByteConfirm
         }
 
         var text = bytes[TextFiles.Utf8BomLength(bytes)..];
-        if (plan.IgnoreCase && !Ascii.IsValid(text))
-        {
-            return false;
-        }
-
         if (plan.Invert)
         {
             // An ASCII needle cannot be invented by a bad UTF-8 sequence. A
@@ -222,16 +205,12 @@ internal static class ByteConfirm
         if (scanner == null)
         {
             if (!CanHandle(plan) || !plan.Literals!.TryAsciiOr(plan.IgnoreCase, out scanner, out _, out var lengths)
-                || lengths.Length != 1 || (plan.Word && !Ascii.IsValid(text)))
+                || lengths.Length != 1)
             {
                 return false;
             }
 
             length = lengths[0];
-        }
-        else if (plan.IgnoreCase && !Ascii.IsValid(text))
-        {
-            return false;
         }
 
         // A recorded miss means the needle is absent. For a positive search that
@@ -264,8 +243,8 @@ internal static class ByteConfirm
 
     /// <summary>
     /// ASCII or UTF-8 substring counts need neither line strings nor whole-file UTF-8
-    /// validation. LF cannot occur within a multibyte character. Only word boundaries
-    /// and case folding need to inspect the surrounding character set.
+    /// validation. LF cannot occur within a multibyte character, and no character outside
+    /// ASCII folds to an ASCII letter here.
     /// </summary>
     public static bool TryCountLines(ReadOnlySpan<byte> span, MatchPlan plan, out int lines)
     {
@@ -286,11 +265,6 @@ internal static class ByteConfirm
                 return true;
             }
 
-            if (plan.IgnoreCase && !Ascii.IsValid(span))
-            {
-                return false;
-            }
-
             if (plan.Invert)
             {
                 var total = span.Count((byte)'\n') + (!span.IsEmpty && span[^1] != (byte)'\n' ? 1 : 0);
@@ -302,7 +276,7 @@ internal static class ByteConfirm
             return true;
         }
 
-        if (!plan.Word || !CanHandle(plan) || !Ascii.IsValid(span)
+        if (!plan.Word || !CanHandle(plan)
             || !plan.Literals!.TryAsciiOr(plan.IgnoreCase, out var any, out var each, out var lengths))
         {
             return false;
@@ -690,6 +664,7 @@ internal static class ByteConfirm
         }
 
         var starts = LineStarts(span);
+        var charStarts = CharStarts(span, starts);
         var lineCount = span.Length == 0 ? 0 : span[^1] == (byte)'\n' ? starts.Length - 1 : starts.Length;
         // Hits are in order. A minified line can contain the needle thousands of times;
         // one string (and one context pair) is shared by every hit on that line, and only
@@ -728,7 +703,7 @@ internal static class ByteConfirm
                 }
 
                 sharedText = plan.NeedLineText ? Text(lineSpan) : "";
-                (sharedBefore, sharedAfter) = Context(span, starts, lineCount, lineNumber, plan);
+                (sharedBefore, sharedAfter) = Context(span, starts, charStarts, lineCount, lineNumber, plan);
             }
 
             if (!sharedAscii)
@@ -748,7 +723,7 @@ internal static class ByteConfirm
                 sharedText,
                 sharedBefore,
                 sharedAfter,
-                hit.Index));
+                charStarts[lineNumber - 1] + column - 1));
         }
 
         return true;
@@ -785,7 +760,7 @@ internal static class ByteConfirm
             needText ? Text(lineSpan) : "",
             null,
             null,
-            index));
+            (ascii && Ascii.IsValid(span[..start]) ? start : Encoding.UTF8.GetCharCount(span[..start])) + column - 1));
         return true;
     }
 
@@ -830,7 +805,7 @@ internal static class ByteConfirm
             }
 
             var idx = from + rel;
-            if (!word || AsciiWord(span, idx, length))
+            if (!word || WordBoundary.At(span, idx, length))
             {
                 return idx;
             }
@@ -840,29 +815,6 @@ internal static class ByteConfirm
 
         return -1;
     }
-
-    private static bool AsciiWord(ReadOnlySpan<byte> text, int index, int length)
-    {
-        if ((uint)index > (uint)text.Length || length < 0 || index + length > text.Length)
-        {
-            return false;
-        }
-
-        return Boundary(text, index) && Boundary(text, index + length);
-    }
-
-    private static bool Boundary(ReadOnlySpan<byte> text, int index)
-    {
-        var left = index > 0 && IsWord(text[index - 1]);
-        var right = index < text.Length && IsWord(text[index]);
-        return left != right;
-    }
-
-    private static bool IsWord(byte value) =>
-        value == (byte)'_'
-        || value is >= (byte)'0' and <= (byte)'9'
-        || value is >= (byte)'A' and <= (byte)'Z'
-        || value is >= (byte)'a' and <= (byte)'z';
 
     private static int[] LineStarts(ReadOnlySpan<byte> span)
     {
@@ -883,6 +835,23 @@ internal static class ByteConfirm
         }
 
         return starts;
+    }
+
+    /// <summary>UTF-16 index of each line start, which is what a match offset counts in.</summary>
+    private static int[] CharStarts(ReadOnlySpan<byte> span, int[] starts)
+    {
+        if (Ascii.IsValid(span))
+        {
+            return starts;
+        }
+
+        var chars = new int[starts.Length];
+        for (var i = 1; i < starts.Length; i++)
+        {
+            chars[i] = chars[i - 1] + Encoding.UTF8.GetCharCount(span[starts[i - 1]..starts[i]]);
+        }
+
+        return chars;
     }
 
     /// <summary>Line text bounds after the trailing CR is dropped. <c>End</c> is exclusive.</summary>
@@ -918,6 +887,7 @@ internal static class ByteConfirm
     private static (IReadOnlyList<ContextLine>? Before, IReadOnlyList<ContextLine>? After) Context(
         ReadOnlySpan<byte> span,
         int[] starts,
+        int[] charStarts,
         int lineCount,
         int line,
         MatchPlan plan)
@@ -927,10 +897,10 @@ internal static class ByteConfirm
             return (null, null);
         }
 
-        return (SliceBefore(span, starts, line, plan.Before), SliceAfter(span, starts, lineCount, line, plan.After));
+        return (SliceBefore(span, starts, charStarts, line, plan.Before), SliceAfter(span, starts, charStarts, lineCount, line, plan.After));
     }
 
-    private static ContextLine[] SliceBefore(ReadOnlySpan<byte> span, int[] starts, int line, int count)
+    private static ContextLine[] SliceBefore(ReadOnlySpan<byte> span, int[] starts, int[] charStarts, int line, int count)
     {
         if (count <= 0)
         {
@@ -948,13 +918,13 @@ internal static class ByteConfirm
         for (var i = 0; i < length; i++)
         {
             var number = startLine + i;
-            lines[i] = new ContextLine(number, LineText(span, starts, number), number - 1 < starts.Length ? starts[number - 1] : 0);
+            lines[i] = new ContextLine(number, LineText(span, starts, number), number - 1 < starts.Length ? charStarts[number - 1] : 0);
         }
 
         return lines;
     }
 
-    private static ContextLine[] SliceAfter(ReadOnlySpan<byte> span, int[] starts, int lineCount, int line, int count)
+    private static ContextLine[] SliceAfter(ReadOnlySpan<byte> span, int[] starts, int[] charStarts, int lineCount, int line, int count)
     {
         if (count <= 0 || line >= lineCount)
         {
@@ -967,7 +937,7 @@ internal static class ByteConfirm
         for (var i = 0; i < take; i++)
         {
             var number = line + 1 + i;
-            lines[i] = new ContextLine(number, LineText(span, starts, number), number - 1 < starts.Length ? starts[number - 1] : 0);
+            lines[i] = new ContextLine(number, LineText(span, starts, number), number - 1 < starts.Length ? charStarts[number - 1] : 0);
         }
 
         return lines;
@@ -1089,6 +1059,11 @@ internal static class ByteConfirm
                 {
                     Hit = idx;
                     return true;
+                }
+
+                if (_validated == 0)
+                {
+                    _validated = Math.Min(TextFiles.Utf8BomLength(span), idx);
                 }
 
                 if (!Ascii.IsValid(span[_validated..(idx + 1)]))

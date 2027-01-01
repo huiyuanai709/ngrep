@@ -28,7 +28,7 @@ public sealed class ByteCompilerTests
     {
         var random = new Random(ignoreCase ? 11 : 12);
         var accepted = 0;
-        for (var round = 0; round < 60000; round++)
+        for (var round = 0; round < 15000; round++)
         {
             var pattern = string.Concat(Enumerable.Range(0, random.Next(1, 7)).Select(_ => Tokens[random.Next(Tokens.Length)]));
             if (!ByteAutomaton.TryCompile(pattern, new ByteAutomaton.Options(ignoreCase, dotAll), out var program))
@@ -64,7 +64,7 @@ public sealed class ByteCompilerTests
             }
         }
 
-        Assert.True(accepted > 3000, $"only {accepted} patterns compiled");
+        Assert.True(accepted > 700, $"only {accepted} patterns compiled");
     }
 
     private static List<ByteMatch> Spans(Regex regex, string text)

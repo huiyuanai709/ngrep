@@ -43,7 +43,8 @@ public class InvertRawTests
         Assert.Empty(raw.Rows);
 
         var folded = Encoding.UTF8.GetBytes("café\nTODO\n");
-        Assert.False(ByteConfirm.TryHandleRaw(folded, Plan("todo", ignoreCase: true), new RawSink(), out _));
+        // No character outside ASCII folds to an ASCII letter, so é does not send the file to the decoder.
+        Assert.True(ByteConfirm.TryHandleRaw(folded, Plan("todo", ignoreCase: true), new RawSink(), out _));
         Assert.False(ByteConfirm.TryHandleRaw(Encoding.ASCII.GetBytes("TODOlist\nkeep\n"), Plan("TODO", word: true), new RawSink(), out _));
     }
 

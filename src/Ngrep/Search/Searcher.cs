@@ -708,6 +708,24 @@ internal static class Searcher
             return true;
         }
 
+        raw?.Clear();
+
+        if (MatchPlan.TryCollectMixed(read.Span, file.RelativePath, plan, matches, raw, out var mixedMatched, out var mixedLines))
+        {
+            tally.File(mixedMatched);
+            if (!mixedMatched)
+            {
+                filesWithoutMatch?.Add(file.RelativePath);
+            }
+
+            examined = true;
+            matched = mixedMatched;
+            countedLines = mixedLines;
+            return true;
+        }
+
+        raw?.Clear();
+
         // The byte automaton already scans. A literal prefilter would read the file again.
         if (plan.BytePrograms == null && !plan.Invert && plan.Literals != null && plan.Literals.Misses(read.Span, plan.PrefilterIgnoreCase))
         {
