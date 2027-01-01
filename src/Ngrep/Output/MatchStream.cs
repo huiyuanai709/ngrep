@@ -567,13 +567,23 @@ internal static partial class MachineOutput
             var pathBytes = _presentation.WithFilename && !_useHeading ? Encoding.UTF8.GetBytes(path) : null;
             foreach (var row in rows)
             {
-                TextLayout.WriteRawRecord(
-                    target,
-                    body.Slice(row.Start, row.Length),
-                    pathBytes,
-                    _presentation.LineNumbers ? row.Line : null,
-                    _presentation.Column ? row.Column : null,
-                    _presentation.NullPaths);
+                if (row.Kind == RawKind.Break)
+                {
+                    TextLayout.WriteRawRecord(target, "--"u8, path: null, line: null, column: null, nullPath: false);
+                }
+                else
+                {
+                    var context = row.Kind == RawKind.Context;
+                    TextLayout.WriteRawRecord(
+                        target,
+                        body.Slice(row.Start, row.Length),
+                        pathBytes,
+                        _presentation.LineNumbers ? row.Line : null,
+                        _presentation.Column && !context ? row.Column : null,
+                        _presentation.NullPaths,
+                        context);
+                }
+
                 if (flush && (_flushEachLine || target.WrittenCount >= RawFlush))
                 {
                     FlushRaw();

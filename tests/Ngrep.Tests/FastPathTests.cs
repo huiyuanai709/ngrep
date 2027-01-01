@@ -210,6 +210,7 @@ public class FastPathTests
             Path = ".",
             Regex = false,
             WordRegexp = word,
+            OneRowPerLine = true,
             IgnoreCase = ignoreCase,
             MaxCount = maxCount,
             MaxDegreeOfParallelism = 1,

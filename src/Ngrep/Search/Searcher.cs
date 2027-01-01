@@ -116,6 +116,9 @@ internal sealed class SearchQuery
     /// <summary>The writer can take line byte ranges instead of decoded line strings.</summary>
     public bool RawTextLines { get; init; }
 
+    /// <summary>With <see cref="RawTextLines"/> and not <see cref="OneRowPerLine"/>: a row is the match, as for <c>-o</c>, and not its line.</summary>
+    public bool RawMatchText { get; init; }
+
     public int BeforeContext { get; init; }
 
     public int AfterContext { get; init; }
@@ -210,7 +213,16 @@ internal readonly struct SearchBatch
 /// One printed row's body inside the per-file byte buffer. The search builds it on a worker;
 /// the writer prints it on the consumer thread so output order is the same as before.
 /// </summary>
-internal readonly record struct RawLine(int Line, int Column, int Start, int Length);
+internal readonly record struct RawLine(int Line, int Column, int Start, int Length, RawKind Kind = RawKind.Match);
+
+internal enum RawKind : byte
+{
+    Match,
+    Context,
+
+    /// <summary>The <c>--</c> between two groups of lines that are not next to each other.</summary>
+    Break,
+}
 
 internal sealed class SearchOutcome
 {
@@ -489,7 +501,17 @@ internal static class Searcher
         {
             using var read = TextFiles.Read(file.FullPath, stop, plan.SearchBinary, cancellation);
             ByteConfirm.Adopt(stop);
-            var raw = plan.RawTextLines ? RawSink.Rent(plan.WriteRaw != null) : null;
+            if (plan.Contextless is { } contextless && read.Kind == ReadKind.Ok)
+            {
+                if (TryCollectRawContext(read, file, plan, contextless, filesWithoutMatch, tally, out var withContext))
+                {
+                    return new ValueTask<ConfirmResult>(withContext);
+                }
+
+                ByteConfirm.Adopt(stop);
+            }
+
+            var raw = plan.RawTextLines && plan.Contextless == null ? RawSink.Rent(plan.WriteRaw != null) : null;
             if (MatchLoaded(read, file, plan, matches, stats, filesWithoutMatch, tally, errorIfUnreadable, raw, out var text, out var examined, out var matched, out var countedLines))
             {
                 var done = Done(plan, matches, examined, matched);
@@ -502,12 +524,12 @@ internal static class Searcher
                         var bytes = read.Span;
                         var rows = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(raw.Rows);
                         write(file.RelativePath, bytes[TextFiles.Utf8BomLength(bytes)..], rows);
-                        done = done with { Lines = rows.Length };
+                        done = done with { Lines = raw.LineCount() };
                     }
                     else
                     {
                         raw.Complete();
-                        done = done with { RawBody = raw.Body, RawRows = raw.CopyRows(), Lines = raw.Rows.Count };
+                        done = done with { RawBody = raw.Body, RawRows = raw.CopyRows(), Lines = raw.LineCount() };
                     }
 
                     raw.Clear();
@@ -537,6 +559,55 @@ internal static class Searcher
     }
 
     /// <summary>
+    /// Finds the matching lines as if no context was asked for, then adds the lines around them from the
+    /// file bytes. False when a row needs the decoded text, which then starts over.
+    /// </summary>
+    private static bool TryCollectRawContext(
+        PooledBytes read,
+        ConfirmFile file,
+        MatchPlan plan,
+        MatchPlan contextless,
+        ConcurrentBag<string>? filesWithoutMatch,
+        SearchTally tally,
+        out ConfirmResult result)
+    {
+        result = default;
+        var raw = RawSink.Rent(borrow: true);
+        if (!MatchLoaded(read, file, contextless, [], stats: null, filesWithoutMatch: null, new SearchTally(), errorIfUnreadable: false, raw, out _, out var examined, out var matched, out _))
+        {
+            return false;
+        }
+
+        var lines = raw.Rows.Count;
+        var bytes = read.Span;
+        bytes = bytes[TextFiles.Utf8BomLength(bytes)..];
+        if (!raw.TryAddContext(bytes, plan.Before, plan.After))
+        {
+            return false;
+        }
+
+        tally.File(matched);
+        result = new ConfirmResult(examined, matched) { Lines = lines };
+        if (lines == 0)
+        {
+            filesWithoutMatch?.Add(file.RelativePath);
+        }
+        else if (plan.WriteRaw is { } write)
+        {
+            write(file.RelativePath, bytes, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(raw.Rows));
+        }
+        else
+        {
+            raw.CopyBodies(bytes);
+            raw.Complete();
+            result = result with { RawBody = raw.Body, RawRows = raw.CopyRows() };
+        }
+
+        raw.Clear();
+        return true;
+    }
+
+    /// <summary>
     /// Builds the printed rows for a plain text report from the file bytes, with no line
     /// strings. Runs on a worker, so it only fills a buffer; the consumer thread prints.
     /// </summary>
@@ -558,7 +629,7 @@ internal static class Searcher
         // Inverted rows are collected from the file bytes before this decode. This
         // collector only prints positive matches, so an invert the byte path could
         // not prove falls through to the decoded matcher.
-        if (!plan.RawTextLines || plan.Invert || plan.WantsContext || plan.CollectAll)
+        if (!plan.RawTextLines || !plan.OneRowPerLine || plan.Invert || plan.WantsContext || plan.CollectAll)
         {
             return false;
         }
@@ -679,7 +750,7 @@ internal static class Searcher
             return true;
         }
 
-        if (ByteConfirm.TryHandle(read.Span, file.RelativePath, plan, matches, out var byteMatched))
+        if (!plan.RawOnly && ByteConfirm.TryHandle(read.Span, file.RelativePath, plan, matches, out var byteMatched))
         {
             tally.File(byteMatched);
             if (!byteMatched)

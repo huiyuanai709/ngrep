@@ -242,6 +242,17 @@ internal static class ByteConfirm
             return true;
         }
 
+        if (!plan.OneRowPerLine)
+        {
+            // Two literals can match at one place, and the match engines pick between them.
+            if (plan.Literals == null || !plan.Literals.TryAsciiOr(plan.IgnoreCase, out _, out _, out var each) || each.Length != 1)
+            {
+                return false;
+            }
+
+            length = each[0];
+        }
+
         if (!CollectRaw(text, plan, scanner, length, raw))
         {
             return false;
@@ -480,8 +491,8 @@ internal static class ByteConfirm
 
     /// <summary>
     /// One output row per matching line, in file order, across all literals. A line with
-    /// several hits reports the first one, and the line body is copied as-is. False when a
-    /// printed line is not valid UTF-8 and the decoded path must confirm instead.
+    /// several hits reports the first one, and the line body is copied as-is. With <c>-o</c>
+    /// and <c>--vimgrep</c> each hit of the one literal has a row. False when a printed line is not valid UTF-8 and the decoded path must confirm instead.
     /// </summary>
     private static bool CollectRaw(
         ReadOnlySpan<byte> span,
@@ -494,7 +505,7 @@ internal static class ByteConfirm
         var line = 1;
         var lineStart = 0;
         var from = 0;
-        while (raw.Rows.Count < limit && from <= span.Length - length)
+        for (var lines = 0; lines < limit && from <= span.Length - length; lines++)
         {
             var index = Find(scanner, span, from, length, plan.Word);
             if (index < 0)
@@ -527,7 +538,26 @@ internal static class ByteConfirm
                 return false;
             }
 
-            raw.Add(lineSpan, line, ascii ? index - lineStart + 1 : TextFiles.Column(span, lineStart, index), lineStart);
+            var column = ascii ? index - lineStart + 1 : TextFiles.Column(span, lineStart, index);
+            if (plan.OneRowPerLine)
+            {
+                raw.Add(lineSpan, line, column, lineStart);
+            }
+            else
+            {
+                while (true)
+                {
+                    raw.Add(plan.RawMatchText ? span.Slice(index, length) : lineSpan, line, column, plan.RawMatchText ? index : lineStart);
+                    var next = Find(scanner, span[..end], index + length, length, plan.Word);
+                    if (next < 0)
+                    {
+                        break;
+                    }
+
+                    column += ascii ? next - index : Encoding.UTF8.GetCharCount(span[index..next]);
+                    index = next;
+                }
+            }
 
             if (newline < 0)
             {

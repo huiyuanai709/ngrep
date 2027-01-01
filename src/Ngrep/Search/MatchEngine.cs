@@ -5,7 +5,7 @@ using Ngrep.Text;
 
 namespace Ngrep.Search;
 
-internal sealed class MatchPlan
+internal sealed record MatchPlan
 {
     public required string[] Patterns { get; init; }
 
@@ -93,6 +93,18 @@ internal sealed class MatchPlan
 
     /// <summary>The writer takes line byte ranges instead of decoded line strings.</summary>
     public bool RawTextLines { get; init; }
+
+    /// <summary>A raw row is the match and not its line.</summary>
+    public bool RawMatchText { get; init; }
+
+    /// <summary>
+    /// The same plan without context, for a search whose context lines are added from the file bytes
+    /// after its matches are known. Null when context comes from the decoded text, or there is none.
+    /// </summary>
+    public MatchPlan? Contextless { get; private init; }
+
+    /// <summary>Results go to the raw sink or the decoded matcher, and never to the match list.</summary>
+    public bool RawOnly { get; private init; }
 
     public RawLineWriter? WriteRaw { get; init; }
 
@@ -217,7 +229,7 @@ internal sealed class MatchPlan
         var literalsQuery = LiteralQuery.FromPatterns(patterns, regex);
         var needLineScan = query.RawTextLines || (!query.NeedLineText && !query.NeedMatchText);
         var lineScanner = needLineScan && !mixed && !query.WordRegexp && !query.LineRegexp && !query.Stats
-            && query.BeforeContext == 0 && query.AfterContext == 0
+            && (query.RawTextLines || (query.BeforeContext == 0 && query.AfterContext == 0))
             ? ExactLines(patterns, regex, anyFold, literalsQuery, bytePrograms)
             : null;
 
@@ -234,7 +246,7 @@ internal sealed class MatchPlan
         var useLinePrefilter = regex && !crosses && literalsQuery is { HasLinePrefilter: true } && !HasAbsoluteAnchor(patterns);
         var bytePrefilterFirst = useLinePrefilter && bytePrograms != null
             && Array.Exists(bytePrograms, static program => program.PrefersLiteralPrefilter);
-        return new MatchPlan
+        var plan = new MatchPlan
         {
             Patterns = patterns,
             RegexSource = regexes,
@@ -269,6 +281,7 @@ internal sealed class MatchPlan
             WriteRaw = query.Events?.WriteRaw,
             RawTextLines = query.RawTextLines && !query.LineRegexp
                 && (lineScanner != null || (patterns.Length == 1 && patterns[0].Length > 0)),
+            RawMatchText = query.RawMatchText,
             CountLinesOnly = query.Report == ReportMode.Count
                 && !query.Stats
                 && (!query.InvertMatch || lineScanner != null)
@@ -284,6 +297,11 @@ internal sealed class MatchPlan
             BytePrefilterFirst = bytePrefilterFirst,
             UseLinePrefilter = useLinePrefilter,
         };
+
+        // A pattern only .NET can match is decoded either way, so it is not tried twice.
+        return plan is { WantsContext: true, RawTextLines: true, OneRowPerLine: true } && (!regex || plan.Metas != null)
+            ? plan with { Contextless = plan with { Before = 0, After = 0, RawOnly = true } }
+            : plan;
     }
 
     private static ByteProgram[]? CompileBytes(string[] patterns, bool[] folds, bool dotAll, bool crosses)
@@ -478,7 +496,7 @@ internal sealed class MatchPlan
             }
 
             var early = new List<Hit>(1) { new Hit(earlyIndex, earlyLength, "") };
-            if (!EmitByteHits(bytes, relativePath, early, matches, plan.MaxCount, raw, plan.NeedLineText))
+            if (!EmitByteHits(bytes, relativePath, early, matches, plan, raw))
             {
                 return false;
             }
@@ -578,7 +596,7 @@ internal sealed class MatchPlan
                     return true;
                 }
 
-                var value = plan.NeedMatchText
+                var value = plan.NeedMatchText && raw == null
                     ? Encoding.UTF8.GetString(bytes.Slice(candidate.Index, candidate.Length))
                     : "";
                 hits!.Add(new Hit(candidate.Index, candidate.Length, value));
@@ -631,7 +649,7 @@ internal sealed class MatchPlan
         }
 
         var before = matches.Count;
-        if (!EmitByteHits(bytes, relativePath, hits, matches, plan.MaxCount, raw, plan.NeedLineText, knownAscii: ascii))
+        if (!EmitByteHits(bytes, relativePath, hits, matches, plan, raw, knownAscii: ascii))
         {
             matches.RemoveRange(before, matches.Count - before);
             return false;
@@ -642,8 +660,8 @@ internal sealed class MatchPlan
     }
 
     /// <summary>
-    /// One raw text row per matching line. Hits are in file order. The file is already known ASCII,
-    /// so the column is the byte offset and the line does not need another validity scan.
+    /// One raw text row per matching line. Hits are in file order. The file is already known to be valid
+    /// UTF-8, so a line does not need another validity scan.
     /// </summary>
     private static void WriteRawLines(ReadOnlySpan<byte> bytes, List<ByteMatch> hits, RawSink raw, int? maxLines)
     {
@@ -696,7 +714,7 @@ internal sealed class MatchPlan
                 textEnd--;
             }
 
-            raw.Add(bytes[lineStart..textEnd], line, hit.Index - lineStart + 1, lineStart);
+            raw.Add(bytes[lineStart..textEnd], line, TextFiles.Column(bytes, lineStart, hit.Index), lineStart);
             if (rel < 0)
             {
                 return;
@@ -917,7 +935,7 @@ internal sealed class MatchPlan
         }
 
         var before = matches.Count;
-        if (!EmitByteHits(bytes, relativePath, hits, matches, plan.MaxCount, raw, plan.NeedLineText))
+        if (!EmitByteHits(bytes, relativePath, hits, matches, plan, raw))
         {
             matches.RemoveRange(before, matches.Count - before);
             return false;
@@ -1248,7 +1266,7 @@ internal sealed class MatchPlan
                     return true;
                 }
 
-                var value = plan.NeedMatchText
+                var value = plan.NeedMatchText && raw == null
                     ? Encoding.ASCII.GetString(bytes.Slice(candidate.Index, candidate.Length))
                     : "";
                 hits!.Add(new Hit(candidate.Index, candidate.Length, value));
@@ -1280,7 +1298,7 @@ internal sealed class MatchPlan
         // characters instead of bytes, and only on the lines that hold non-ASCII text;
         // each hit line is checked on its own instead of the whole file.
         var before = matches.Count;
-        if (!EmitByteHits(bytes, relativePath, hits!, matches, plan.MaxCount, raw, plan.NeedLineText))
+        if (!EmitByteHits(bytes, relativePath, hits!, matches, plan, raw))
         {
             matches.RemoveRange(before, matches.Count - before);
             return false;
@@ -1309,6 +1327,8 @@ internal sealed class MatchPlan
             return false;
         }
 
+        // A row per match is built from the match list.
+        raw = plan.OneRowPerLine ? raw : null;
         var existenceOnly = plan.Report == ReportMode.FilesWithoutMatch && !plan.CollectAll;
         var limit = plan.StopAtFirst || existenceOnly ? 1 : plan.MaxCount ?? int.MaxValue;
         var starts = new List<int>();
@@ -1461,6 +1481,8 @@ internal sealed class MatchPlan
             return false;
         }
 
+        // A row per match is built from the match list.
+        raw = plan.OneRowPerLine ? raw : null;
         bytes = bytes[TextFiles.Utf8BomLength(bytes)..];
         var ascii = Ascii.IsValid(bytes);
         if (!ascii && (!System.Text.Unicode.Utf8.IsValid(bytes) || plan.HasFoldedKelvin(bytes)))
@@ -1668,7 +1690,7 @@ internal sealed class MatchPlan
         }
     }
 
-    private static bool EmitByteHits(ReadOnlySpan<byte> bytes, string relativePath, List<Hit> hits, List<SearchMatch> matches, int? maxLines, RawSink? raw, bool captureLine, bool knownAscii = false)
+    private static bool EmitByteHits(ReadOnlySpan<byte> bytes, string relativePath, List<Hit> hits, List<SearchMatch> matches, MatchPlan plan, RawSink? raw, bool knownAscii = false)
     {
         hits.Sort(static (left, right) =>
         {
@@ -1683,7 +1705,7 @@ internal sealed class MatchPlan
         var column = 1;
         var columnFrom = 0;
         var charStart = 0;
-        var budget = new LineBudget(maxLines);
+        var budget = new LineBudget(plan.MaxCount);
         foreach (var hit in Dedup(hits))
         {
             // LastIndexOf and IndexOf scan vectorized; a byte loop costs a minified line.
@@ -1715,21 +1737,12 @@ internal sealed class MatchPlan
                 }
 
                 sharedStart = lineStart;
-                if (raw != null)
-                {
-                    raw.Add(lineSpan, lineNo, lineAscii ? hit.Index - lineStart + 1 : Encoding.UTF8.GetCharCount(bytes[lineStart..hit.Index]) + 1, lineStart);
-                }
-                else
-                {
-                    sharedAscii = lineAscii;
-                    column = 1;
-                    columnFrom = lineStart;
-                    sharedText = captureLine ? Encoding.UTF8.GetString(lineSpan) : "";
-                }
+                sharedAscii = lineAscii;
+                column = 1;
+                columnFrom = lineStart;
+                sharedText = plan.NeedLineText && raw == null ? Encoding.UTF8.GetString(lineSpan) : "";
             }
-
-            // One row per line: the writer would drop later hits on the same line.
-            if (raw != null)
+            else if (raw != null && plan.OneRowPerLine)
             {
                 continue;
             }
@@ -1737,6 +1750,19 @@ internal sealed class MatchPlan
             // Only the characters since the previous hit are counted, so a long line stays linear.
             column += sharedAscii ? hit.Index - columnFrom : Encoding.UTF8.GetCharCount(bytes[columnFrom..hit.Index]);
             columnFrom = hit.Index;
+            if (raw != null)
+            {
+                // A match can go past its first line, so its own text is checked too.
+                var body = plan.RawMatchText ? bytes.Slice(hit.Index, hit.Length) : lineSpan;
+                if (plan.RawMatchText && hit.Index + hit.Length > end && !System.Text.Unicode.Utf8.IsValid(body))
+                {
+                    return false;
+                }
+
+                raw.Add(body, lineNo, column, plan.RawMatchText ? hit.Index : lineStart);
+                continue;
+            }
+
             matches.Add(new SearchMatch(
                 relativePath,
                 lineNo,
