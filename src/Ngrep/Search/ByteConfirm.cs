@@ -174,6 +174,11 @@ internal static class ByteConfirm
         }
 
         var text = bytes[TextFiles.Utf8BomLength(bytes)..];
+        if (plan.HasFoldedKelvin(text))
+        {
+            return false;
+        }
+
         if (plan.Invert)
         {
             // An ASCII needle cannot be invented by a bad UTF-8 sequence. A
@@ -211,6 +216,11 @@ internal static class ByteConfirm
             }
 
             length = lengths[0];
+        }
+
+        if (plan.HasFoldedKelvin(text))
+        {
+            return false;
         }
 
         // A recorded miss means the needle is absent. For a positive search that
@@ -263,6 +273,11 @@ internal static class ByteConfirm
             {
                 lines = state.MatchedLines;
                 return true;
+            }
+
+            if (plan.HasFoldedKelvin(span))
+            {
+                return false;
             }
 
             if (plan.Invert)

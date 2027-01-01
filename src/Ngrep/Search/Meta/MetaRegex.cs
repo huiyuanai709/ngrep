@@ -26,6 +26,8 @@ internal sealed class MetaRegex
         {
             ClassRunProgram { SingleByteSuffices: true } run => run.NextMember,
             SequenceProgram { IsLineLocal: true } sequence => sequence.NextMatch,
+            WordLiteralProgram { LineLocal: true } word => word.NextMatch,
+            LineStartLiteralProgram { LineLocal: true } start => start.NextMatch,
             _ => null,
         };
         _dfa = dfa;
@@ -46,7 +48,7 @@ internal sealed class MetaRegex
     public static MetaRegex Wrap(ByteProgram program, string pattern, bool ignoreCase)
     {
         ByteProgram? fast = program is LiteralProgram or LiteralAltProgram or ClassRunProgram or SequenceProgram or ClassBoundaryProgram
-            or LiteralGapProgram or ClassSequenceProgram
+            or LiteralGapProgram or ClassSequenceProgram or WordLiteralProgram or LineStartLiteralProgram
             ? program
             : null;
         PikeProgram? pike = null;

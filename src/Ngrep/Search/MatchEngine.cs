@@ -33,6 +33,18 @@ internal sealed class MatchPlan
     /// </summary>
     public bool PrefilterIgnoreCase => IgnoreCase || MixedCase;
 
+    /// <summary>
+    /// U+212A is the one character outside ASCII that a regex under <c>-i</c> folds to an ASCII letter. The
+    /// literal scanners do not see it, so a file that has it is matched without them when the pattern has a
+    /// <c>k</c>. A fixed string uses the ordinal comparison, where the two are different.
+    /// </summary>
+    public bool HasFoldedKelvin(ReadOnlySpan<byte> text) => FoldsKelvin && text.IndexOf("\u212A"u8) >= 0;
+
+    private bool HasFoldedKelvin(string text) => FoldsKelvin && text.Contains('\u212A');
+
+    private bool FoldsKelvin => Regex && PrefilterIgnoreCase
+        && Array.Exists(Patterns, static pattern => pattern.Contains('k', StringComparison.OrdinalIgnoreCase));
+
     public required bool Word { get; init; }
 
     public required bool Invert { get; init; }
@@ -1390,7 +1402,7 @@ internal sealed class MatchPlan
 
         bytes = bytes[TextFiles.Utf8BomLength(bytes)..];
         var ascii = Ascii.IsValid(bytes);
-        if (!ascii && !System.Text.Unicode.Utf8.IsValid(bytes))
+        if (!ascii && (!System.Text.Unicode.Utf8.IsValid(bytes) || plan.HasFoldedKelvin(bytes)))
         {
             return false;
         }
@@ -1731,7 +1743,7 @@ internal sealed class MatchPlan
             return matches.Count;
         }
 
-        if (plan.UseLinePrefilter)
+        if (plan.UseLinePrefilter && !plan.HasFoldedKelvin(text))
         {
             CollectPrefiltered(text, starts, lineCount, relativePath, plan, matches);
             // This path does not track distinct lines, so the caller recounts.
@@ -1990,7 +2002,7 @@ internal sealed class MatchPlan
             return FirstWholeLine(text, plan);
         }
 
-        if (plan.UseLinePrefilter)
+        if (plan.UseLinePrefilter && !plan.HasFoldedKelvin(text))
         {
             return FirstPrefiltered(text, plan);
         }
@@ -2376,7 +2388,7 @@ internal sealed class MatchPlan
 
         if (plan.Regex)
         {
-            if (plan.UseLinePrefilter)
+            if (plan.UseLinePrefilter && !plan.HasFoldedKelvin(text))
             {
                 MarkPrefiltered(text, starts, plan, lines);
                 return;

@@ -727,7 +727,8 @@ internal static class Searcher
         raw?.Clear();
 
         // The byte automaton already scans. A literal prefilter would read the file again.
-        if (plan.BytePrograms == null && !plan.Invert && plan.Literals != null && plan.Literals.Misses(read.Span, plan.PrefilterIgnoreCase))
+        if (plan.BytePrograms == null && !plan.Invert && plan.Literals != null && plan.Literals.Misses(read.Span, plan.PrefilterIgnoreCase)
+            && !plan.HasFoldedKelvin(read.Span))
         {
             tally.File(matched: false);
             filesWithoutMatch?.Add(file.RelativePath);

@@ -9,11 +9,11 @@ public sealed class MixedCharsetTests
     private static readonly string[] Patterns =
     [
         @"\w+", @"\W+", @"\bfoo\b", @"\bfoo", @"foo\b", @"\d+", @"\s+foo", @"^\s*foo", @"foo\s*$", @"foo$", "^$", "^", "$", "x*", @"[^a]foo", @"foo[^a]", @"foo.", @".foo",
-        @"[a-z]+_[a-z]+", "[a-z]+", @"\w+foo", @"foo\w*", @"foo.*bar", @"^(foo|bar)", @"(foo|bar)\d", @"\S+", @"\B", @"foo\d|\w+bar", @"[0-9]{2}-", @"\p{Lu}\w*", "é", @"é\w+", @"\w+é",
+        @"[a-z]+_[a-z]+", "[a-z]+", @"\w+foo", @"foo\w*", @"foo.*bar", @"^(foo|bar)", @"(foo|bar)\d", @"\S+", @"\B", @"foo\d|\w+bar", @"[0-9]{2}-", @"\p{Lu}\w*", @"\b(foo|bar)\b", @"\b(?:fo|foo)\b", "foo|bar", "fook|bar", "^foo", @"^[ \t]*foo", @"^[ \t]+foo", "k", "k+", @"\bk\b", "é", @"é\w+", @"\w+é",
     ];
 
     private static readonly string[] Texts =
-        ["foo", "bar", "FOO", "_", "a", "x", "12-", " ", "\t", "\n", "\n", "\n", "\r\n", "é", "É", "٢", "中", "𝒳", "\u00a0", "\u2028", "\u0301", "K", "\u200d", "-"];
+        ["foo", "bar", "FOO", "_", "a", "x", "12-", " ", "\t", "\n", "\n", "\n", "\r\n", "é", "É", "٢", "中", "𝒳", "\u00a0", "\u2028", "\u0301", "\u212A", "k", "K", "\u200d", "-"];
 
     [Theory]
     [InlineData(false, false)]
