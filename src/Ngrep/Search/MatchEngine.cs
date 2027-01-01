@@ -583,6 +583,13 @@ internal sealed record MatchPlan
         {
             var found = MetaFound();
             meta.Collect(bytes, plan.CrossesLines, plan.StopAtFirst || fileWide, found);
+            if (plan.Word && (plan.StopAtFirst || fileWide) && found.Count > 0 && !WordBoundary.At(bytes, found[0].Index, found[0].Length))
+            {
+                // The first match is inside a word, and a later one can still be a word.
+                found.Clear();
+                meta.Collect(bytes, plan.CrossesLines, stopAtFirst: false, found);
+            }
+
             foreach (var candidate in found)
             {
                 if (plan.Word && !WordBoundary.At(bytes, candidate.Index, candidate.Length))
