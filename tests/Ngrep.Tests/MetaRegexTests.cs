@@ -161,12 +161,9 @@ public class MetaRegexTests
     }
 
     [Fact]
-    public void Non_ascii_dot_keeps_the_existing_byte_span()
+    public void Non_ascii_dot_matches_the_whole_character()
     {
-        // "foo." compiles to a literal prefix plus one byte. The automaton already
-        // reports that byte inside a UTF-8 character, and ASCII.GetString prints it
-        // as '?'. The meta engine must not take this file (it is not ASCII) and must
-        // not retarget the span onto the whole character.
+        // "foo." compiles to a literal prefix plus one byte, which would split the character.
         using var tree = new TempDir();
         File.WriteAllText(tree.File("a.txt"), "fooÄ\n");
         var outcome = Searcher.Search(new SearchQuery
@@ -181,7 +178,7 @@ public class MetaRegexTests
             NeedMatchText = true,
         }).GetAwaiter().GetResult();
         var hit = Assert.Single(outcome.Matches);
-        Assert.Equal("foo?", hit.Text);
+        Assert.Equal("fooÄ", hit.Text);
         Assert.Equal(1, hit.Column);
     }
 

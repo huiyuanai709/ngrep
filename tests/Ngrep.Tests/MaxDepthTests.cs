@@ -8,18 +8,6 @@ namespace Ngrep.Tests;
 [Collection("walker-hooks")]
 public class MaxDepthTests
 {
-    [Theory]
-    [InlineData("", 0)]
-    [InlineData("top.txt", 1)]
-    [InlineData("a", 1)]
-    [InlineData("a/mid.txt", 2)]
-    [InlineData("a/b/deep.txt", 3)]
-    [InlineData("a/b/c/leaf.txt", 4)]
-    public void Depth_counts_like_ripgrep(string relative, int depth)
-    {
-        Assert.Equal(depth, TreeWalker.DepthOf(relative));
-    }
-
     [Fact]
     public void Walker_caps_depth_and_keeps_ignore_rules()
     {

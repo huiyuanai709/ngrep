@@ -56,6 +56,7 @@ public class RawRowTests
             Regex = true,
             NeedLineText = true,
             NeedMatchText = true,
+            OneRowPerLine = true,
             MaxDegreeOfParallelism = 1,
         });
 }
