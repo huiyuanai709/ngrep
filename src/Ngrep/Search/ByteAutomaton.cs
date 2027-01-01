@@ -51,8 +51,48 @@ internal static class ByteAutomaton
 
         // An empty match can sit at any position, including between the bytes of one character.
         program.Utf8Exact = !parser.ReadsUnicode && !CanBeEmpty(ast);
+        var required = new SortedSet<byte>(Comparer<byte>.Create(static (left, right) =>
+            (ByteFrequency.PerMille(left), left).CompareTo((ByteFrequency.PerMille(right), right))));
+        AddRequired(ast, options.IgnoreCase, required);
+        program.RequiredBytes = required.ToArray();
         program.LineLocal = !options.CrossLines && !parser.ReadsFileEnds;
         return true;
+    }
+
+    /// <summary>Bytes that every match contains. A letter is not one of them when its other case matches too.</summary>
+    private static void AddRequired(Re node, bool ignoreCase, ISet<byte> into)
+    {
+        switch (node)
+        {
+            case ReLit literal:
+                into.UnionWith(literal.Bytes.Where(value => !ignoreCase || !char.IsAsciiLetter((char)value)));
+                break;
+            case ReClass single when BitOperations.PopCount(single.M0) + BitOperations.PopCount(single.M1) == 1 && (single.M2 | single.M3) == 0:
+                into.Add((byte)(single.M0 != 0 ? BitOperations.TrailingZeroCount(single.M0) : 64 + BitOperations.TrailingZeroCount(single.M1)));
+                break;
+            case ReCat cat:
+                foreach (var part in cat.Parts)
+                {
+                    AddRequired(part, ignoreCase, into);
+                }
+
+                break;
+            case ReRep { Min: > 0 } rep:
+                AddRequired(rep.Inner, ignoreCase, into);
+                break;
+            case ReAlt alt:
+                HashSet<byte>? common = null;
+                foreach (var part in alt.Parts)
+                {
+                    var one = new HashSet<byte>();
+                    AddRequired(part, ignoreCase, one);
+                    common ??= one;
+                    common.IntersectWith(one);
+                }
+
+                into.UnionWith(common ?? []);
+                break;
+        }
     }
 
     private static bool CanBeEmpty(Re node) => node switch
@@ -1752,6 +1792,9 @@ internal abstract class ByteProgram
     /// case folding, so its spans in UTF-8 bytes are its spans in the text.
     /// </summary>
     public bool Utf8Exact { get; set; }
+
+    /// <summary>Bytes that every match contains, in UTF-8 too, rarest first.</summary>
+    public byte[] RequiredBytes { get; set; } = [];
 
     /// <summary>A match depends only on its own line: no class has a line feed and no anchor reads the file's ends.</summary>
     public bool LineLocal { get; set; }

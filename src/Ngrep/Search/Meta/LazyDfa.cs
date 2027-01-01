@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Ngrep.Text;
@@ -102,9 +101,6 @@ internal sealed class LazyDfa
 
     /// <summary>A table-driven scan finds the possible match starts, so no line filter is needed in front.</summary>
     internal bool HasWindow => _window != null;
-
-    /// <summary>Bytes that every match contains, rarest first.</summary>
-    internal byte[] RequiredBytes { get; private init; } = [];
 
     public static bool TryCreate(PikeProgram pike, out LazyDfa dfa)
     {
@@ -215,7 +211,6 @@ internal sealed class LazyDfa
             revFlat)
         {
             NeverEmpty = starts.Count > 0,
-            RequiredBytes = FindRequiredBytes(insts, pike.AnchoredStart),
         };
         return true;
     }
@@ -364,71 +359,6 @@ internal sealed class LazyDfa
         }
 
         return _revRows == null ? ReverseStart(text, end) : ReverseContext(text, end);
-    }
-
-    private static byte[] FindRequiredBytes(PikeProgram.Inst[] insts, int start)
-    {
-        var required = new List<byte>();
-        foreach (var inst in insts)
-        {
-            if (inst.Op == PikeProgram.Op.Class && IsSingle(inst, out var value)
-                && !required.Contains(value) && !CanMatchWithout(insts, start, value))
-            {
-                required.Add(value);
-            }
-        }
-
-        required.Sort(static (left, right) => ByteFrequency.PerMille(left).CompareTo(ByteFrequency.PerMille(right)));
-        return required.ToArray();
-    }
-
-    private static bool CanMatchWithout(PikeProgram.Inst[] insts, int start, byte value)
-    {
-        var seen = new HashSet<int>();
-        var stack = new Stack<int>([start]);
-        while (stack.TryPop(out var pc))
-        {
-            if (!seen.Add(pc))
-            {
-                continue;
-            }
-
-            ref var inst = ref insts[pc];
-            if (inst.Op == PikeProgram.Op.Match)
-            {
-                return true;
-            }
-
-            if (inst.Op == PikeProgram.Op.Class && IsSingle(inst, out var only) && only == value)
-            {
-                continue;
-            }
-
-            stack.Push(inst.X);
-            if (inst.Op == PikeProgram.Op.Split)
-            {
-                stack.Push(inst.Y);
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsSingle(PikeProgram.Inst inst, out byte value)
-    {
-        ReadOnlySpan<ulong> mask = [inst.M0, inst.M1, inst.M2, inst.M3];
-        value = 0;
-        var count = 0;
-        for (var i = 0; i < mask.Length; i++)
-        {
-            count += BitOperations.PopCount(mask[i]);
-            if (mask[i] != 0)
-            {
-                value = (byte)((i * 64) + BitOperations.TrailingZeroCount(mask[i]));
-            }
-        }
-
-        return count == 1;
     }
 
     private static ushort[] ExpandForward(int[][] rows, byte[] classOf, SearchValues<byte>?[] skip, bool[] idle)

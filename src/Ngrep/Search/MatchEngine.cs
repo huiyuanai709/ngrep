@@ -15,7 +15,7 @@ internal sealed class MatchPlan
     /// </summary>
     public Regex[]? Regexes => RegexSource?.Value;
 
-    public Lazy<Regex[]>? RegexSource { get; init; }
+    public ThreadRegexes? RegexSource { get; init; }
 
     public required bool Regex { get; init; }
 
@@ -171,7 +171,7 @@ internal sealed class MatchPlan
         }
 
         var crosses = query.Multiline || query.MultilineDotAll;
-        Lazy<Regex[]>? regexes = null;
+        ThreadRegexes? regexes = null;
         ByteProgram[]? bytePrograms = null;
         var nonBacktracking = false;
         if (regex)
@@ -195,12 +195,12 @@ internal sealed class MatchPlan
                 bytePrograms = CompileBytes(patterns, folds, query.MultilineDotAll, crosses);
             }
 
-            regexes = new Lazy<Regex[]>(() => BuildRegexes(patterns, folds, options, query.LineRegexp, crosses));
+            regexes = new ThreadRegexes(() => BuildRegexes(patterns, folds, options, query.LineRegexp, crosses), patterns.Length);
             if (bytePrograms == null)
             {
                 // The byte compiler accepts only patterns .NET accepts. Anything else is
                 // checked now so that a syntax error is reported before the walk starts.
-                _ = regexes.Value;
+                regexes.Check();
             }
         }
 
@@ -878,14 +878,15 @@ internal sealed class MatchPlan
         }
 
         bytes = bytes[TextFiles.Utf8BomLength(bytes)..];
-        if (!System.Text.Unicode.Utf8.IsValid(bytes))
+        // Otherwise the lines with non-ASCII text are checked one group at a time.
+        var allExact = Array.TrueForAll(plan.BytePrograms!, static program => program.Utf8Exact);
+        if (allExact && !System.Text.Unicode.Utf8.IsValid(bytes))
         {
             return false;
         }
 
         var existenceOnly = plan.StopAtFirst || (plan.Report == ReportMode.FilesWithoutMatch && !plan.CollectAll);
         var hits = new List<Hit>();
-        var whole = 0;
         for (var i = 0; i < plan.Metas.Length; i++)
         {
             if (!plan.BytePrograms![i].Utf8Exact)
@@ -893,12 +894,10 @@ internal sealed class MatchPlan
                 continue;
             }
 
-            whole++;
             AddHits(bytes, 0, bytes.Length, plan, i, existenceOnly, hits);
         }
 
-        if (whole < plan.Metas.Length && !(existenceOnly && hits.Count > 0)
-            && !CollectByCharset(bytes, plan, existenceOnly, hits))
+        if (!allExact && !(existenceOnly && hits.Count > 0) && !CollectByCharset(bytes, plan, existenceOnly, hits))
         {
             return false;
         }
@@ -990,9 +989,8 @@ internal sealed class MatchPlan
             }
             while (end < bytes.Length && !Ascii.IsValid(FirstLine(bytes[end..])));
 
-            var lines = bytes[start..end];
-            if ((skipLines == null || !skipLines.Misses(lines, ignoreCase: false))
-                && !AddDecodedHits(lines, start, plan, existenceOnly, hits))
+            if (!System.Text.Unicode.Utf8.IsValid(bytes[start..end])
+                || !AddDecodedLines(bytes, start, end, plan, skipLines, existenceOnly, hits))
             {
                 return false;
             }
@@ -1043,9 +1041,72 @@ internal sealed class MatchPlan
         }
     }
 
+    /// <summary>Decodes only the lines that have what some pattern needs.</summary>
+    private static bool AddDecodedLines(ReadOnlySpan<byte> bytes, int start, int end, MatchPlan plan, LiteralQuery? literals, bool existenceOnly, List<Hit> hits)
+    {
+        var keep = start;
+        for (var line = start; line < end;)
+        {
+            var next = line + FirstLine(bytes[line..end]).Length;
+            next = Math.Min(next + 1, end);
+            if (!CanHit(bytes[line..next], plan, literals))
+            {
+                if (keep < line && !AddDecodedHits(bytes[keep..line], keep, plan, existenceOnly, hits))
+                {
+                    return false;
+                }
+
+                keep = next;
+            }
+
+            line = next;
+        }
+
+        return keep == end || AddDecodedHits(bytes[keep..end], keep, plan, existenceOnly, hits);
+    }
+
+    private static bool CanHit(ReadOnlySpan<byte> line, MatchPlan plan, LiteralQuery? literals)
+    {
+        if (literals != null && literals.Misses(line, ignoreCase: false))
+        {
+            return false;
+        }
+
+        foreach (var program in plan.BytePrograms!)
+        {
+            if (!program.Utf8Exact && ContainsEach(line, program.RequiredBytes))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsEach(ReadOnlySpan<byte> line, byte[] values)
+    {
+        foreach (var value in values)
+        {
+            if (!line.Contains(value))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    [ThreadStatic]
+    private static char[]? _decoded;
+
     private static bool AddDecodedHits(ReadOnlySpan<byte> lines, int start, MatchPlan plan, bool existenceOnly, List<Hit> hits)
     {
-        var text = Encoding.UTF8.GetString(lines);
+        if (_decoded == null || _decoded.Length < lines.Length)
+        {
+            _decoded = new char[Math.Max(lines.Length, 1 << 12)];
+        }
+
+        ReadOnlySpan<char> text = _decoded.AsSpan(0, Encoding.UTF8.GetChars(lines, _decoded));
         for (var i = 0; i < plan.Regexes!.Length; i++)
         {
             if (plan.BytePrograms![i].Utf8Exact)
@@ -1073,9 +1134,9 @@ internal sealed class MatchPlan
                     return false;
                 }
 
-                offset += Encoding.UTF8.GetByteCount(text.AsSpan(characters, match.Index - characters));
+                offset += Encoding.UTF8.GetByteCount(text.Slice(characters, match.Index - characters));
                 characters = match.Index;
-                var value = text.AsSpan(match.Index, match.Length);
+                var value = text.Slice(match.Index, match.Length);
                 hits.Add(new Hit(start + offset, Encoding.UTF8.GetByteCount(value), plan.NeedMatchText ? value.ToString() : ""));
                 if (existenceOnly)
                 {
@@ -1087,7 +1148,7 @@ internal sealed class MatchPlan
         return true;
     }
 
-    private static bool SplitsSurrogates(string text, int index) =>
+    private static bool SplitsSurrogates(ReadOnlySpan<char> text, int index) =>
         index > 0 && index < text.Length && char.IsLowSurrogate(text[index]) && char.IsHighSurrogate(text[index - 1]);
 
     /// <summary>
@@ -2754,7 +2815,7 @@ internal sealed class MatchPlan
 
 internal static class WordBoundary
 {
-    public static bool At(string text, int index, int length)
+    public static bool At(ReadOnlySpan<char> text, int index, int length)
     {
         if (length < 0 || index < 0 || index > text.Length || index + length > text.Length)
         {
@@ -2806,7 +2867,7 @@ internal static class WordBoundary
         return rune.IsBmp && IsWord((char)rune.Value);
     }
 
-    private static bool IsBoundary(string text, int index)
+    private static bool IsBoundary(ReadOnlySpan<char> text, int index)
     {
         var left = index > 0 && IsWord(text[index - 1]);
         var right = index < text.Length && IsWord(text[index]);

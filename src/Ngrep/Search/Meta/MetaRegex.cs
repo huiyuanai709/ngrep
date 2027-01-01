@@ -23,7 +23,7 @@ internal sealed class MetaRegex
     private readonly Func<ReadOnlySpan<byte>, int, int>? _findLineHit;
     private readonly Func<ReadOnlySpan<byte>, int, int>? _findAnyHit;
 
-    private MetaRegex(ByteProgram? fast, LazyDfa? dfa, PikeProgram? pike, LiteralQuery? literals, bool ignoreCase)
+    private MetaRegex(ByteProgram? fast, LazyDfa? dfa, PikeProgram? pike, LiteralQuery? literals, byte[] required, bool ignoreCase)
     {
         _fast = fast;
         _dfa = dfa;
@@ -48,10 +48,10 @@ internal sealed class MetaRegex
         if (!HasAbsoluteAnchor(pike))
         {
             _lineNeedle = literals?.LineScanner(ignoreCase);
-            if (_lineNeedle == null && dfa is { NeverEmpty: true, HasWindow: false, RequiredBytes: [var rarest, ..] }
+            if (_lineNeedle == null && !dfa.HasWindow && required is [var rarest, ..]
                 && ByteFrequency.PerMille(rarest) <= MaxLineByteFrequency)
             {
-                _lineBytes = dfa.RequiredBytes;
+                _lineBytes = required;
             }
         }
 
@@ -96,7 +96,7 @@ internal sealed class MetaRegex
         }
 
         var literals = LiteralQuery.FromPatterns([pattern], regex: true);
-        return new MetaRegex(fast, dfa, pike, literals, ignoreCase);
+        return new MetaRegex(fast, dfa, pike, literals, program.RequiredBytes, ignoreCase);
     }
 
     /// <summary>
