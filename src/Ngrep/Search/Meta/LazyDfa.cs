@@ -175,9 +175,9 @@ internal sealed class LazyDfa
         return true;
     }
 
-    public void Collect(ReadOnlySpan<byte> text, bool allowNewline, bool stopAtFirst, List<ByteMatch> hits)
+    /// <param name="from">First position to search. The bytes before it are only context for <c>^</c> and <c>\b</c>.</param>
+    public void Collect(ReadOnlySpan<byte> text, bool allowNewline, bool stopAtFirst, List<ByteMatch> hits, int from = 0)
     {
-        var from = 0;
         while (from <= text.Length)
         {
             if (!NextMatch(text, from, out var start, out var end))

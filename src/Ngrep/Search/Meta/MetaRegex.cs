@@ -350,10 +350,12 @@ internal sealed class MetaRegex
             }
 
             local.Clear();
-            _dfa.Collect(text[limitStart..limitEnd], allowNewline, stopAtFirst, local);
+            // An earlier hit on this line leaves limitStart inside it, and ^ or \b has to see what comes before.
+            var sliceStart = LineStart(text, limitStart);
+            _dfa.Collect(text[sliceStart..limitEnd], allowNewline, stopAtFirst, local, limitStart - sliceStart);
             foreach (var hit in local)
             {
-                hits.Add(new ByteMatch(hit.Index + limitStart, hit.Length));
+                hits.Add(new ByteMatch(hit.Index + sliceStart, hit.Length));
                 if (stopAtFirst)
                 {
                     return true;
